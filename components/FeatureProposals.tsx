@@ -2,19 +2,36 @@
 
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Copy, FileCode, Check, Bug, Sparkles, Image as ImageIcon } from "lucide-react"
-import { useState } from "react"
+import { Copy, FileCode, Check, Bug, Sparkles, Image as ImageIcon, Loader2, Github } from "lucide-react"
+import { useState, useEffect } from "react"
 
 interface FeatureProposalsProps {
     data: any;
     images?: any[];
 }
 
+interface GitHubSettings {
+    token: string;
+    repo: string;
+    branch: string;
+    geminiApiKey?: string;
+}
+
 export function FeatureProposals({ data, images }: FeatureProposalsProps) {
     if (!data) return <div className="animate-pulse h-full bg-muted/20 rounded-lg" />;
-    if (data.error || !data.features) return null; // Hide if error (FeedbackSummary handles the msg)
+    if (data.error || !data.features) return null;
 
     const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+    const [exportingIndex, setExportingIndex] = useState<number | null>(null);
+    const [exportedIndices, setExportedIndices] = useState<Set<number>>(new Set());
+    const [githubSettings, setGithubSettings] = useState<GitHubSettings | null>(null);
+
+    useEffect(() => {
+        const stored = localStorage.getItem("treeminspls_github");
+        if (stored) {
+            setGithubSettings(JSON.parse(stored));
+        }
+    }, []);
 
     const handleCopy = (text: string, index: number) => {
         navigator.clipboard.writeText(text);
@@ -22,30 +39,100 @@ export function FeatureProposals({ data, images }: FeatureProposalsProps) {
         setTimeout(() => setCopiedIndex(null), 2000);
     };
 
+    const handleExportToGitHub = async (feature: any, index: number) => {
+        if (!githubSettings) {
+            alert("Please configure GitHub integration first. Go to /github to set it up.");
+            return;
+        }
+
+        // Check if workflow is set up
+        const stored = localStorage.getItem("treeminspls_github");
+        if (stored) {
+            const settings = JSON.parse(stored);
+            if (!settings.workflowSetup) {
+                const proceed = confirm(
+                    "The workflow hasn't been set up in your repository yet.\n\n" +
+                    "Would you like to go to the GitHub integration page to set it up first?\n\n" +
+                    "(The export may fail without the workflow file)"
+                );
+                if (proceed) {
+                    window.location.href = "/github";
+                    return;
+                }
+            }
+        }
+
+        setExportingIndex(index);
+        console.log("Exporting feature:", feature.title);
+
+        try {
+            // Use the trigger endpoint to dispatch GitHub Actions workflow
+            const res = await fetch("/api/github/trigger", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    token: githubSettings.token,
+                    repo: githubSettings.repo,
+                    feature: {
+                        title: feature.title,
+                        type: feature.type || "feature",
+                        description: feature.description,
+                        spec: feature.spec,
+                        affected_files: feature.affected_files,
+                        annotatedImage: feature.annotatedImage,
+                        screenshots: feature.screenshots
+                    },
+                    // Pass API key if stored (optional - can use repo secrets instead)
+                    apiKey: githubSettings.geminiApiKey
+                })
+            });
+
+            const result = await res.json();
+
+            console.log("Trigger response:", result);
+            
+            if (res.ok) {
+                setExportedIndices(prev => new Set([...prev, index]));
+                
+                // Show success message
+                alert(
+                    `✓ Pull Request workflow triggered!\n\n` +
+                    `Feature: ${feature.title}\n\n` +
+                    `GitHub Actions is now generating code and will create a PR.\n` +
+                    `Click OK to open GitHub Actions and monitor progress.`
+                );
+                
+                // Open GitHub Actions page to see the workflow run
+                if (result.actionsUrl) {
+                    window.open(result.actionsUrl, "_blank");
+                }
+            } else {
+                console.error("Export failed:", result.error);
+                alert(`Export failed: ${result.error}`);
+            }
+        } catch (error: any) {
+            alert(`Export failed: ${error.message}`);
+        } finally {
+            setExportingIndex(null);
+        }
+    };
+
+    const isBugfix = (type: string) => type === "bugfix" || type === "bug_fix";
+
     return (
         <div className="h-full flex flex-col gap-4 overflow-y-auto pr-1">
              <div className="flex items-center gap-2 mb-2">
                 <FileCode className="w-5 h-5 text-indigo-600" />
-                <h3 className="text-lg font-bold">Recommended Improvements</h3>
+                <h3 className="text-lg font-bold">Recommended Features</h3>
              </div>
              
-             {data.features.map((feature: any, i: number) => {
-                const isBugfix = feature.type === "bugfix";
-                const borderColor = isBugfix ? "border-l-red-500" : "border-l-indigo-500";
-                const badgeColor = isBugfix 
-                    ? "bg-red-50 text-red-700 border-red-100" 
-                    : "bg-indigo-50 text-indigo-700 border-indigo-100";
-                
-                return (
-                 <Card key={i} className={`border-l-4 ${borderColor} shadow-sm hover:shadow-md transition-shadow`}>
+             {data.features.map((feature: any, i: number) => (
+                 <Card key={i} className="border-l-4 border-l-indigo-500 shadow-sm hover:shadow-md transition-shadow">
                     <CardHeader className="pb-2">
-                        <CardTitle className="text-base font-bold flex justify-between items-start gap-2">
-                            <span className="flex items-center gap-2">
-                                {isBugfix ? <Bug className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
-                                {feature.title}
-                            </span>
-                            <span className={`text-xs font-normal px-2 py-1 rounded-full border ${badgeColor} whitespace-nowrap`}>
-                                {isBugfix ? "Bug Fix" : "New Feature"}
+                        <CardTitle className="text-base font-bold flex justify-between items-start">
+                            {feature.title}
+                            <span className="text-xs font-normal bg-indigo-50 text-indigo-700 px-2 py-1 rounded-full border border-indigo-100">
+                                Priority High
                             </span>
                         </CardTitle>
                     </CardHeader>
@@ -107,20 +194,45 @@ export function FeatureProposals({ data, images }: FeatureProposalsProps) {
                             <pre className="whitespace-pre-wrap">{feature.spec}</pre>
                         </div>
                     </CardContent>
-                    <CardFooter className="pt-0">
+                    <CardFooter className="pt-0 flex gap-2">
                          <Button 
                             variant="outline" 
                             size="sm" 
-                            className="w-full gap-2 hover:bg-indigo-50 hover:text-indigo-600 hover:border-indigo-200 transition-colors"
+                            className="flex-1 gap-2 hover:bg-indigo-50 hover:text-indigo-600 hover:border-indigo-200 transition-colors"
                             onClick={() => handleCopy(feature.spec, i)}
                         >
                             {copiedIndex === i ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                            {copiedIndex === i ? "Copied to Clipboard" : "Copy Spec for AI Agent"}
+                            {copiedIndex === i ? "Copied!" : "Copy Spec"}
                          </Button>
+                         
+                         {githubSettings && (() => {
+                            const isExporting = exportingIndex === i;
+                            const isExported = exportedIndices.has(i);
+                            return (
+                                <Button 
+                                    variant={isExported ? "default" : "outline"}
+                                    size="sm" 
+                                    className={`flex-1 gap-2 transition-colors ${
+                                        isExported 
+                                            ? "bg-green-600 hover:bg-green-700 text-white" 
+                                            : "hover:bg-slate-900 hover:text-white"
+                                    }`}
+                                    onClick={() => handleExportToGitHub(feature, i)}
+                                    disabled={isExporting || isExported}
+                                >
+                                    {isExporting ? (
+                                        <><Loader2 className="w-3 h-3 animate-spin" /> Creating PR...</>
+                                    ) : isExported ? (
+                                        <><Check className="w-3 h-3" /> PR Created</>
+                                    ) : (
+                                        <><Github className="w-3 h-3" /> Create Pull Request</>
+                                    )}
+                                </Button>
+                            );
+                         })()}
                     </CardFooter>
                  </Card>
-                );
-             })}
+             ))}
         </div>
     )
 }
