@@ -3,6 +3,13 @@ import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
+// ============================================
+// 💰 COST CONTROL FLAGS - Toggle to save API credits
+// ============================================
+const ENABLE_VISION_ANALYSIS = true;      // Set to false to skip Gemini Vision analysis
+const ENABLE_IMAGE_GENERATION = false;     // Set to false to skip Gemini 3 Pro Image generation
+// ============================================
+
 // Simple prompt template
 const SYSTEM_PROMPT = `
 You are an expert UX Researcher and Product Manager.
@@ -130,8 +137,27 @@ export async function POST(req: NextRequest) {
 
           console.log(`\n=== Processing: ${feature.title} ===`);
 
+          // Check if API calls are enabled
+          if (!ENABLE_VISION_ANALYSIS && !ENABLE_IMAGE_GENERATION) {
+            console.log(`⚠️  Vision & Image Generation DISABLED - Using original screenshot`);
+            return {
+              ...feature,
+              screenshotImage: screenshotData.image,
+              screenshotUrl: screenshotData.url,
+              screenshotTitle: screenshotData.title,
+              annotatedImage: screenshotData.image,
+              annotationData: {
+                summary: "Vision analysis and image generation disabled (cost saving mode)",
+                isGenerated: false
+              }
+            };
+          }
+
           // STEP 1: Analyze screenshot with Gemini Vision and create detailed description
-          const analysisPrompt = feature.type === "feature"
+          let detailedDescription = "";
+          
+          if (ENABLE_VISION_ANALYSIS) {
+            const analysisPrompt = feature.type === "feature"
             ? `You are analyzing a website screenshot to create a detailed image generation prompt for adding UX design annotations.
 
 Screenshot Context: ${screenshotData.url} - ${screenshotData.title}
@@ -165,26 +191,50 @@ Your description should include:
 
 Format: Write a single detailed paragraph describing the annotated image to generate. Be extremely specific about positions, colors, and text content.`;
 
-          console.log(`Step 1: Analyzing screenshot with Gemini Vision...`);
-          
-          const analysisResponse = await visionModel.invoke([
-            new HumanMessage({
-              content: [
-                { type: "text", text: analysisPrompt },
-                {
-                  type: "image_url",
-                  image_url: `data:image/jpeg;base64,${screenshotData.image}`,
-                },
-              ],
-            }),
-          ]);
+            console.log(`Step 1: 💰 Analyzing screenshot with Gemini Vision...`);
+            
+            const analysisResponse = await visionModel.invoke([
+              new HumanMessage({
+                content: [
+                  { type: "text", text: analysisPrompt },
+                  {
+                    type: "image_url",
+                    image_url: `data:image/jpeg;base64,${screenshotData.image}`,
+                  },
+                ],
+              }),
+            ]);
 
-          const detailedDescription = analysisResponse.content.toString();
-          console.log(`Analysis complete. Description length: ${detailedDescription.length} chars`);
-          console.log(`Description preview: ${detailedDescription.substring(0, 150)}...`);
+            detailedDescription = analysisResponse.content.toString();
+            console.log(`✓ Analysis complete. Description length: ${detailedDescription.length} chars`);
+            console.log(`Description preview: ${detailedDescription.substring(0, 150)}...`);
+          } else {
+            console.log(`⚠️  Vision Analysis DISABLED - Using fallback description`);
+            detailedDescription = `A website screenshot showing ${feature.title}. ${feature.description}. Add professional UX annotations with ${feature.type === "feature" ? "blue/green" : "red/orange"} colors.`;
+          }
 
           // STEP 2: Generate annotated image using Gemini 3 Pro Image with proper SDK
-          console.log(`Step 2: Generating annotated image with Gemini 3 Pro Image...`);
+          let annotatedImageBase64 = null;
+          
+          if (!ENABLE_IMAGE_GENERATION) {
+            console.log(`⚠️  Image Generation DISABLED - Using original screenshot`);
+            return {
+              ...feature,
+              screenshotImage: screenshotData.image,
+              screenshotUrl: screenshotData.url,
+              screenshotTitle: screenshotData.title,
+              annotatedImage: screenshotData.image,
+              annotationData: {
+                summary: ENABLE_VISION_ANALYSIS 
+                  ? `Vision analysis completed, but image generation disabled (cost saving mode)` 
+                  : `Vision analysis and image generation disabled (cost saving mode)`,
+                isGenerated: false,
+                analysisDescription: detailedDescription.substring(0, 200) + "..."
+              }
+            };
+          }
+
+          console.log(`Step 2: 💰 Generating annotated image with Gemini 3 Pro Image...`);
           
           const imageGenPrompt = `Create a professional annotated website screenshot based on this description:
 
@@ -199,8 +249,6 @@ Style requirements:
 - Modern, clean design aesthetic
 
 Generate the complete annotated screenshot as described above.`;
-
-          let annotatedImageBase64 = null;
           
           try {
             // Initialize Google GenAI client with proper configuration
