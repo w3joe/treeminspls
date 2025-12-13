@@ -1,0 +1,250 @@
+"use client"
+
+import { useSearchParams } from "next/navigation"
+import { useEffect, useState, useRef, Suspense } from "react"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import Link from "next/link"
+import { SitemapVisualizer } from "@/components/SitemapVisualizer"
+import { ScreenshotCard } from "@/components/ScreenshotCard"
+import { ArrowRight, RotateCcw, User } from "lucide-react"
+import { FeedbackSummary } from "@/components/FeedbackSummary"
+import { FeatureProposals } from "@/components/FeatureProposals"
+
+function ResultContent() {
+  const searchParams = useSearchParams()
+  const url = searchParams.get("url")
+  const context = searchParams.get("context")
+  
+  const [result, setResult] = useState("")
+  const [isComplete, setIsComplete] = useState(false)
+  const [step, setStep] = useState(1) // 1: Profile+Sitemap, 2: Sitemap+Screenshot, 3: Feedback+Specs
+  const [visitedPaths, setVisitedPaths] = useState<string[]>([])
+  const [synthesisData, setSynthesisData] = useState<any>(null)
+  const hasStarted = useRef(false)
+
+  const handleUrlVisited = (visitedUrl: string) => {
+      // Logic to ensure parent nodes are also marked as visited (No skipping)
+      try {
+          const urlObj = new URL(visitedUrl);
+          const pathSegments = urlObj.pathname.split('/').filter(p => p);
+          
+          const pathsToAdd = [visitedUrl];
+          
+          // Reconstruct all parent paths
+          // start with root
+          let currentPath = urlObj.origin;
+          pathsToAdd.push(currentPath); // Add root
+
+          for (const segment of pathSegments) {
+              currentPath = `${currentPath}/${segment}`;
+              pathsToAdd.push(currentPath);
+          }
+
+          setVisitedPaths(prev => {
+              const newPaths = [...prev];
+              pathsToAdd.forEach(p => {
+                  if (!newPaths.includes(p)) newPaths.push(p);
+              });
+              return newPaths;
+          });
+
+      } catch (e) {
+          // Fallback for simple paths or invalid URLs
+          if (!visitedPaths.includes(visitedUrl)) {
+              setVisitedPaths(prev => [...prev, visitedUrl])
+          }
+      }
+  }
+
+  // Synthesis Effect
+  useEffect(() => {
+    if (step === 3 && !synthesisData) {
+        const fetchSynthesis = async () => {
+            try {
+                const stored = localStorage.getItem("treeminspls_critiques")
+                const critiques = stored ? JSON.parse(stored) : []
+                
+                // Only clean critiques if we have them, otherwise send empty array (API handles error)
+                
+                const res = await fetch("/api/synthesize", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ critiques, persona: result }) 
+                })
+                
+                if (res.ok) {
+                    const data = await res.json()
+                    setSynthesisData(data)
+                }
+            } catch (e) { console.error("Synthesis failed", e) }
+        }
+        fetchSynthesis()
+    }
+  }, [step, synthesisData, result])
+
+
+  useEffect(() => {
+    if (!url || !context || hasStarted.current) return
+
+    const fetchData = async () => {
+      hasStarted.current = true
+      try {
+        const res = await fetch("/api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url, personaContext: context }),
+        })
+
+        if (!res.ok) throw new Error("Analysis failed")
+        if (!res.body) throw new Error("No response body")
+
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let done = false
+
+        while (!done) {
+          const { value, done: doneReading } = await reader.read()
+          done = doneReading
+          const chunkValue = decoder.decode(value)
+          setResult((prev) => prev + chunkValue)
+        }
+        setIsComplete(true)
+      } catch (error) {
+        console.error(error)
+        setResult("Error occurred during analysis. Please try again.")
+        setIsComplete(true)
+      }
+    }
+
+    fetchData()
+  }, [url, context])
+
+
+  return (
+    <div className="w-full max-w-[95vw] mx-auto pb-12 overflow-hidden relative min-h-[800px]">
+        
+      {/* Container for sliding panes */}
+      <div className="flex h-[750px] w-full relative">
+        
+        {/* Pane 1: Profile (Step 1 only) */}
+        <div 
+            className={`transition-all duration-700 ease-in-out absolute top-0 left-0 h-full ${
+                step === 1 ? "w-1/2 opacity-100 z-10" : "w-0 opacity-0 -translate-x-full z-0 pointer-events-none"
+            }`}
+        >
+            <div className="pr-6 h-full">
+                <Card className="h-full shadow-lg border-2 flex flex-col">
+                    <CardHeader className="border-b bg-muted/20">
+                    <CardTitle className="flex items-center gap-2">
+                        <User className="w-5 h-5 text-primary" />
+                        Generated Profile
+                        {!isComplete && <span className="animate-pulse text-primary text-xl">●</span>}
+                    </CardTitle>
+                    </CardHeader>
+                    <CardContent className="p-6 font-mono text-sm leading-relaxed overflow-y-auto whitespace-pre-wrap flex-1">
+                    {result || <span className="text-muted-foreground animate-pulse">Initializing AI agent...</span>}
+                    </CardContent>
+                </Card>
+            </div>
+        </div>
+
+        {/* Pane 2: Sitemap (Step 1: Right, Step 2: Left, Step 3: Hidden) */}
+        <div 
+            className={`transition-all duration-700 ease-in-out absolute top-0 h-full ${
+                step === 1 ? "w-1/2 left-1/2 opacity-100 z-10" : 
+                step === 2 ? "w-1/2 left-0 opacity-100 z-10 pr-6" :
+                "w-0 left-0 opacity-0 -translate-x-full z-0 pointer-events-none"
+            }`}
+        >
+             <SitemapVisualizer url={url || ""} visitedPaths={visitedPaths} />
+        </div>
+
+        {/* Pane 3: Screenshot (Step 2: Right, Step 3: Hidden) */}
+        <div 
+            className={`transition-all duration-700 ease-in-out absolute top-0 right-0 h-full ${
+                step === 2 ? "w-1/2 opacity-100 z-10 pl-0" : 
+                step === 3 ? "w-0 opacity-0 translate-x-full z-0 pointer-events-none" :
+                "w-0 opacity-0 translate-x-full z-0 pointer-events-none"
+            }`}
+        >
+             <div className="space-y-6 h-full pl-6">
+                <ScreenshotCard onUrlVisited={handleUrlVisited} />
+            </div>
+        </div>
+
+        {/* Pane 4: Synthesis Results (Step 3 Only: Full Width split in 2) */}
+        <div 
+             className={`transition-all duration-700 ease-in-out absolute top-0 left-0 w-full h-full flex gap-6 ${
+                step === 3 ? "opacity-100 translate-x-0 z-20" : "opacity-0 translate-x-full z-0 pointer-events-none"
+            }`}
+        >
+            <div className="w-1/2 h-full">
+                <FeedbackSummary data={synthesisData} />
+            </div>
+            <div className="w-1/2 h-full">
+                <FeatureProposals data={synthesisData} />
+            </div>
+        </div>
+
+      </div>
+
+      {/* Sticky Bottom Actions */}
+      <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50">
+        <div className="bg-background/80 backdrop-blur-md border shadow-2xl rounded-full px-8 py-3 flex items-center gap-4 transition-all hover:scale-105">
+            <Button variant="outline" asChild size="lg" className="rounded-full">
+                <Link href="/"><RotateCcw className="w-4 h-4 mr-2"/> New Analysis</Link>
+            </Button>
+            
+            {step === 1 && (
+                 <Button 
+                    size="lg" 
+                    className="rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white border-0"
+                    onClick={() => setStep(2)}
+                    disabled={!isComplete}
+                >
+                    Continue to Visual Agent <ArrowRight className="w-4 h-4 ml-2" />
+                </Button>
+            )}
+
+            {step === 2 && (
+                 <>
+                    <Button variant="ghost" onClick={() => setStep(1)} size="lg" className="rounded-full">
+                        Back
+                    </Button>
+                    <Button 
+                        size="lg" 
+                        className="rounded-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white border-0"
+                        onClick={() => setStep(3)}
+                    >
+                        Generate Final Report <ArrowRight className="w-4 h-4 ml-2" />
+                    </Button>
+                 </>
+            )}
+             
+            {step === 3 && (
+                <Button variant="ghost" onClick={() => setStep(2)} size="lg" className="rounded-full">
+                    Back to Testing
+                </Button>
+            )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export default function ResultPage() {
+  return (
+    <Suspense fallback={<div className="flex items-center justify-center min-h-screen">Loading...</div>}>
+      <div className="min-h-screen bg-background flex flex-col font-sans selection:bg-primary/20 pt-20">
+        <header className="fixed top-0 left-0 right-0 border-b bg-background/95 backdrop-blur z-50 h-16 flex items-center px-8">
+            <Link href="/" className="font-bold text-xl tracking-tighter mr-8 flex items-center gap-2">
+                <span className="bg-primary text-primary-foreground px-2 py-1 rounded text-sm">AI</span>
+                treeminspls
+            </Link>
+        </header>
+        <ResultContent />
+      </div>
+    </Suspense>
+  )
+}
