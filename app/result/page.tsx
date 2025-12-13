@@ -18,9 +18,10 @@ function ResultContent() {
   
   const [result, setResult] = useState("")
   const [isComplete, setIsComplete] = useState(false)
-  const [step, setStep] = useState(1) // 1: Profile+Sitemap, 2: Sitemap+Screenshot, 3: Feedback+Specs
+  const [step, setStep] = useState(1) // 1: Profile+Sitemap, 2: Sitemap+Agent, 3: Final Report
   const [visitedPaths, setVisitedPaths] = useState<string[]>([])
   const [synthesisData, setSynthesisData] = useState<any>(null)
+  const [screenshots, setScreenshots] = useState<string[]>([])
   const hasStarted = useRef(false)
 
   const handleUrlVisited = (visitedUrl: string) => {
@@ -57,25 +58,32 @@ function ResultContent() {
       }
   }
 
-  // Synthesis Effect
+  // Synthesis Effect - trigger when moving to step 3 (final report)
   useEffect(() => {
     if (step === 3 && !synthesisData) {
         const fetchSynthesis = async () => {
             try {
-                const stored = localStorage.getItem("treeminspls_critiques")
-                const critiques = stored ? JSON.parse(stored) : []
+                const storedCritiques = localStorage.getItem("treeminspls_critiques")
+                const critiques = storedCritiques ? JSON.parse(storedCritiques) : []
+
+                const storedScreenshots = localStorage.getItem("treeminspls_screenshots")
+                const images = storedScreenshots ? JSON.parse(storedScreenshots) : []
                 
-                // Only clean critiques if we have them, otherwise send empty array (API handles error)
-                
+                // Keep images in state so we can display them
+                setScreenshots(images);
+
                 const res = await fetch("/api/synthesize", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ critiques, persona: result }) 
+                    body: JSON.stringify({ critiques, persona: result, images }) 
                 })
                 
                 if (res.ok) {
                     const data = await res.json()
                     setSynthesisData(data)
+                    // Clear storage after successful synthesis to avoid stale data next time
+                    localStorage.removeItem("treeminspls_critiques");
+                    localStorage.removeItem("treeminspls_screenshots");
                 }
             } catch (e) { console.error("Synthesis failed", e) }
         }
@@ -160,20 +168,19 @@ function ResultContent() {
              <SitemapVisualizer url={url || ""} visitedPaths={visitedPaths} />
         </div>
 
-        {/* Pane 3: Screenshot (Step 2: Right, Step 3: Hidden) */}
+        {/* Pane 3: Visual Agent (Step 2: Right only) */}
         <div 
-            className={`transition-all duration-700 ease-in-out absolute top-0 right-0 h-full ${
-                step === 2 ? "w-1/2 opacity-100 z-10 pl-0" : 
-                step === 3 ? "w-0 opacity-0 translate-x-full z-0 pointer-events-none" :
+            className={`transition-all duration-700 ease-in-out absolute top-0 h-full ${
+                step === 2 ? "w-1/2 right-0 opacity-100 z-10 pl-6" : 
                 "w-0 opacity-0 translate-x-full z-0 pointer-events-none"
             }`}
         >
-             <div className="space-y-6 h-full pl-6">
+             <div className="space-y-6 h-full">
                 <ScreenshotCard onUrlVisited={handleUrlVisited} />
             </div>
         </div>
 
-        {/* Pane 4: Synthesis Results (Step 3 Only: Full Width split in 2) */}
+        {/* Pane 4: Final Report (Step 3: Full Width split in 2) */}
         <div 
              className={`transition-all duration-700 ease-in-out absolute top-0 left-0 w-full h-full flex gap-6 ${
                 step === 3 ? "opacity-100 translate-x-0 z-20" : "opacity-0 translate-x-full z-0 pointer-events-none"
@@ -183,7 +190,7 @@ function ResultContent() {
                 <FeedbackSummary data={synthesisData} />
             </div>
             <div className="w-1/2 h-full">
-                <FeatureProposals data={synthesisData} />
+                <FeatureProposals data={synthesisData} images={screenshots} />
             </div>
         </div>
 

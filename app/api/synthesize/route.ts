@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
+import { GoogleGenerativeAI } from "@google/generative-ai";
 
 // Simple prompt template
 const SYSTEM_PROMPT = `
@@ -10,7 +11,8 @@ Reflect on the user's journey and critiques to provide actionable improvements.
 
 You must accept a JSON input containing:
 - Persona Description
-- List of Critiques (with reasoning)
+- List of Critiques (with reasoning and associated screenshot index)
+- List of Screenshots with metadata (url, title, description)
 
 You must output a JSON object with this EXACT structure:
 {
@@ -24,21 +26,33 @@ You must output a JSON object with this EXACT structure:
     {
       "title": "Short Feature Name",
       "description": "Why this fix is needed.",
-      "spec": "Technical specification for a developer to implement this fix."
+      "spec": "Technical specification for a developer to implement this fix.",
+      "type": "feature" | "bugfix",
+      "screenshotIndex": number (index of the most relevant screenshot from the provided list),
+      "annotationPrompt": "Detailed instruction for an AI image editor on how to annotate the screenshot. For features: describe where to add new UI elements and what they should look like. For bugfixes: describe what to circle/highlight and explain the issue."
     },
-    { "title": "...", "description": "...", "spec": "..." },
-    { "title": "...", "description": "...", "spec": "..." }
+    { "title": "...", "description": "...", "spec": "...", "type": "...", "screenshotIndex": ..., "annotationPrompt": "..." },
+    { "title": "...", "description": "...", "spec": "...", "type": "...", "screenshotIndex": ..., "annotationPrompt": "..." }
   ]
 }
-Generate exactly 3 features.
+
+Classification rules:
+- "feature": A new capability or enhancement that doesn't currently exist
+- "bugfix": A problem with existing functionality that needs correction
+
+Generate exactly 3 recommendations.
 `;
 
 export async function POST(req: NextRequest) {
   try {
-    const { critiques, persona } = await req.json();
+    const { critiques, persona, images } = await req.json();
 
     if (!critiques || critiques.length === 0) {
         return NextResponse.json({ error: "No critiques to analyze" }, { status: 400 });
+    }
+
+    if (!images || images.length === 0) {
+        return NextResponse.json({ error: "No screenshots available" }, { status: 400 });
     }
 
     const chatModel = new ChatGoogleGenerativeAI({
@@ -50,11 +64,23 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    // Prepare screenshots metadata (without full base64 to reduce token usage)
+    const screenshotsMetadata = images.map((img: any, idx: number) => ({
+      index: idx,
+      url: img.url,
+      title: img.title,
+      description: img.description,
+      h1: img.h1
+    }));
+
     const userMessage = `
     Persona: ${persona}
     
     Session Critiques:
     ${JSON.stringify(critiques, null, 2)}
+    
+    Available Screenshots:
+    ${JSON.stringify(screenshotsMetadata, null, 2)}
     `;
 
     const response = await chatModel.invoke([
@@ -63,14 +89,209 @@ export async function POST(req: NextRequest) {
     ]);
 
     // Parse the JSON output
-    // ChatGoogleGenerativeAI content is string, and with JSON mode it should be JSON string
-    // Gemini 2.5 might wrap in markdown blocks despite JSON mode
     let contentStr = typeof response.content === 'string' ? response.content : JSON.stringify(response.content);
     contentStr = contentStr.replace(/^```json\s*/, '').replace(/\s*```$/, '');
     
     const result = JSON.parse(contentStr);
 
-    return NextResponse.json(result);
+    // Two-step process: Analyze screenshot with Vision, then generate annotated image with Gemini 3 Pro Image
+    const GOOGLE_API_KEY = process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY;
+    
+    if (!GOOGLE_API_KEY) {
+      console.error("Google API key not found");
+      return NextResponse.json({
+        ...result,
+        features: result.features.map((f: any) => ({
+          ...f,
+          screenshotImage: images[f.screenshotIndex]?.image,
+          screenshotUrl: images[f.screenshotIndex]?.url,
+          screenshotTitle: images[f.screenshotIndex]?.title,
+          annotatedImage: images[f.screenshotIndex]?.image,
+          annotationData: { summary: "API key not configured for image generation" }
+        }))
+      });
+    }
+
+    // Initialize vision model for analysis
+    const visionModel = new ChatGoogleGenerativeAI({
+      model: "gemini-2.0-flash-exp",
+      temperature: 0.4,
+    });
+
+    // Process each feature to generate annotated images
+    const featuresWithImages = await Promise.all(
+      result.features.map(async (feature: any) => {
+        try {
+          const screenshotData = images[feature.screenshotIndex];
+          if (!screenshotData) {
+            console.error(`Screenshot index ${feature.screenshotIndex} not found`);
+            return { ...feature, annotatedImage: null };
+          }
+
+          console.log(`\n=== Processing: ${feature.title} ===`);
+
+          // STEP 1: Analyze screenshot with Gemini Vision and create detailed description
+          const analysisPrompt = feature.type === "feature"
+            ? `You are analyzing a website screenshot to create a detailed image generation prompt for adding UX design annotations.
+
+Screenshot Context: ${screenshotData.url} - ${screenshotData.title}
+Feature to Add: "${feature.title}"
+Description: ${feature.description}
+
+Analyze this screenshot carefully and create a DETAILED text description for an image generation AI that will recreate this screenshot WITH professional UX annotations added.
+
+Your description should include:
+1. EXACT description of what's in the screenshot (layout, colors, text, elements, positioning)
+2. WHERE to add blue/green arrows (specific positions like "top-right corner", "center of navigation bar")
+3. WHAT text labels to add and their exact content
+4. WHERE to add semi-transparent blue/green boxes to highlight areas
+5. Any mockup UI elements to overlay showing the new feature
+
+Format: Write a single detailed paragraph describing the annotated image to generate. Be extremely specific about positions, colors, and text content.`
+            : `You are analyzing a website screenshot to create a detailed image generation prompt for adding UX audit annotations.
+
+Screenshot Context: ${screenshotData.url} - ${screenshotData.title}
+Issue Found: "${feature.title}"
+Description: ${feature.description}
+
+Analyze this screenshot carefully and create a DETAILED text description for an image generation AI that will recreate this screenshot WITH professional UX audit annotations added.
+
+Your description should include:
+1. EXACT description of what's in the screenshot (layout, colors, text, elements, positioning)
+2. WHERE to add red/orange circles or boxes (specific positions)
+3. WHAT warning text labels to add and their exact content
+4. WHERE to add arrows pointing to issues
+5. Any warning indicators or attention markers
+
+Format: Write a single detailed paragraph describing the annotated image to generate. Be extremely specific about positions, colors, and text content.`;
+
+          console.log(`Step 1: Analyzing screenshot with Gemini Vision...`);
+          
+          const analysisResponse = await visionModel.invoke([
+            new HumanMessage({
+              content: [
+                { type: "text", text: analysisPrompt },
+                {
+                  type: "image_url",
+                  image_url: `data:image/jpeg;base64,${screenshotData.image}`,
+                },
+              ],
+            }),
+          ]);
+
+          const detailedDescription = analysisResponse.content.toString();
+          console.log(`Analysis complete. Description length: ${detailedDescription.length} chars`);
+          console.log(`Description preview: ${detailedDescription.substring(0, 150)}...`);
+
+          // STEP 2: Generate annotated image using Gemini 3 Pro Image with proper SDK
+          console.log(`Step 2: Generating annotated image with Gemini 3 Pro Image...`);
+          
+          const imageGenPrompt = `Create a professional annotated website screenshot based on this description:
+
+${detailedDescription}
+
+Style requirements:
+- Photorealistic website screenshot as the base
+- Professional UX ${feature.type === "feature" ? "design review" : "audit"} annotations overlaid
+- Clear, readable text labels
+- ${feature.type === "feature" ? "Blue/green" : "Red/orange"} accent colors for annotations
+- High contrast for visibility
+- Modern, clean design aesthetic
+
+Generate the complete annotated screenshot as described above.`;
+
+          let annotatedImageBase64 = null;
+          
+          try {
+            // Initialize Google GenAI client with proper configuration
+            const genAI = new GoogleGenerativeAI(GOOGLE_API_KEY);
+            const model = genAI.getGenerativeModel({ 
+              model: "gemini-3-pro-image-preview"
+            });
+
+            // Generate content with image configuration
+            const result = await model.generateContent({
+              contents: [{ role: "user", parts: [{ text: imageGenPrompt }] }],
+              generationConfig: {
+                temperature: 1.0,
+                maxOutputTokens: 8192
+              }
+            });
+
+            const response = await result.response;
+            console.log(`Image generation response received`);
+            
+            // Extract image from response
+            if (response.candidates && response.candidates[0]) {
+              const candidate = response.candidates[0];
+              
+              if (candidate.content?.parts) {
+                for (const part of candidate.content.parts) {
+                  // Check for inlineData (camelCase - this is the correct property name)
+                  if (part.inlineData && part.inlineData.data) {
+                    annotatedImageBase64 = part.inlineData.data;
+                    console.log(`✓ Successfully generated annotated image for: ${feature.title}`);
+                    console.log(`Image size: ${part.inlineData.data.length} bytes`);
+                    break;
+                  }
+                  // Also check inline_data (snake_case) as fallback
+                  if ((part as any).inline_data && (part as any).inline_data.data) {
+                    annotatedImageBase64 = (part as any).inline_data.data;
+                    console.log(`✓ Successfully generated annotated image for: ${feature.title} (snake_case)`);
+                    console.log(`Image size: ${(part as any).inline_data.data.length} bytes`);
+                    break;
+                  }
+                }
+              }
+            }
+            
+            if (!annotatedImageBase64) {
+              console.log(`❌ No image found in response for: ${feature.title}`);
+              console.log(`Full response structure:`, JSON.stringify(response).substring(0, 500));
+            }
+          } catch (imageError: any) {
+            console.error(`Image generation error for ${feature.title}:`, imageError.message);
+            if (imageError.response) {
+              console.error(`Error response:`, JSON.stringify(imageError.response).substring(0, 300));
+            }
+          }
+
+          return {
+            ...feature,
+            screenshotImage: screenshotData.image,
+            screenshotUrl: screenshotData.url,
+            screenshotTitle: screenshotData.title,
+            annotatedImage: annotatedImageBase64 || screenshotData.image,
+            annotationData: {
+              summary: annotatedImageBase64 
+                ? `Gemini 3 Pro Image generated annotated screenshot based on AI vision analysis` 
+                : `Using original screenshot (Gemini 3 Pro Image generation unavailable)`,
+              isGenerated: !!annotatedImageBase64,
+              analysisDescription: detailedDescription.substring(0, 200) + "..."
+            }
+          };
+
+        } catch (error: any) {
+          console.error(`Error processing ${feature.title}:`, error);
+          return { 
+            ...feature, 
+            screenshotImage: images[feature.screenshotIndex]?.image || null,
+            screenshotUrl: images[feature.screenshotIndex]?.url || null,
+            screenshotTitle: images[feature.screenshotIndex]?.title || null,
+            annotatedImage: images[feature.screenshotIndex]?.image || null,
+            annotationData: { 
+              summary: `Error: ${error.message}`,
+              isGenerated: false
+            }
+          };
+        }
+      })
+    );
+
+    return NextResponse.json({
+      ...result,
+      features: featuresWithImages
+    });
 
   } catch (error: any) {
     console.error("Synthesis Error:", error);
