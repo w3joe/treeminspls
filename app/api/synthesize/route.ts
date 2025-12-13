@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ChatOllama } from "@langchain/ollama";
+import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 
 // Simple prompt template
@@ -41,10 +41,13 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "No critiques to analyze" }, { status: 400 });
     }
 
-    const chatModel = new ChatOllama({
-      model: "qwen3-vl:8b-instruct", // Consistent with other agents
+    const chatModel = new ChatGoogleGenerativeAI({
+      model: "gemini-2.5-flash",
       temperature: 0.3,
-      format: "json", // Force JSON mode
+      // @ts-ignore
+      modelKwargs: {
+        response_mime_type: "application/json", // Force JSON mode
+      },
     });
 
     const userMessage = `
@@ -60,7 +63,12 @@ export async function POST(req: NextRequest) {
     ]);
 
     // Parse the JSON output
-    const result = JSON.parse(response.content.toString());
+    // ChatGoogleGenerativeAI content is string, and with JSON mode it should be JSON string
+    // Gemini 2.5 might wrap in markdown blocks despite JSON mode
+    let contentStr = typeof response.content === 'string' ? response.content : JSON.stringify(response.content);
+    contentStr = contentStr.replace(/^```json\s*/, '').replace(/\s*```$/, '');
+    
+    const result = JSON.parse(contentStr);
 
     return NextResponse.json(result);
 

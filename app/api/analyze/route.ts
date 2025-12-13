@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { ChatOllama } from "@langchain/ollama"
+import { ChatGoogleGenerativeAI } from "@langchain/google-genai"
 import { HumanMessage, SystemMessage } from "@langchain/core/messages"
 
 export async function POST(req: NextRequest) {
@@ -14,12 +14,15 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    // Initialize the Ollama model
-    const chatModel = new ChatOllama({
-      baseUrl: "http://localhost:11434", // Default Ollama URL
-      model: "qwen3-vl:8b-instruct", // User specified model
-      format: "json", // Enforce JSON output
+    // Initialize the Gemini model
+    const chatModel = new ChatGoogleGenerativeAI({
+      model: "gemini-2.5-flash",
+      maxOutputTokens: 2048,
       temperature: 0.7,
+      // @ts-ignore - modelKwargs is supported in runtime but types might be outdated or strict
+      modelKwargs: {
+        response_mime_type: "application/json",
+      },
     })
 
     const systemPrompt = `You are an expert user persona profiler. Your job is to create a detailed, realistic persona profile based on a specific website context and a user description.

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { chromium, Browser, Page } from "playwright";
-import { ChatOllama } from "@langchain/ollama";
+import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { HumanMessage } from "@langchain/core/messages";
+import { StateGraph, END, START, Annotation } from "@langchain/langgraph";
 
 export const dynamic = 'force-dynamic';
 
@@ -9,9 +10,6 @@ interface NavigationRequest {
   url: string;
   personaContext: string;
 }
-
-// Helper to sanitize and resize image for LLM (if needed, but for now sending base64)
-// LLMs usually handle base64 strings.
 
 export async function POST(req: NextRequest) {
   try {
@@ -21,90 +19,117 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "URL is required" }, { status: 400 });
     }
 
-    // Create a stream
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
         async start(controller) {
             let browser: Browser | null = null;
             let page: Page | null = null;
 
+            let isStreamClosed = false;
+
             const sendEvent = (type: string, data: any) => {
-                const message = JSON.stringify({ type, data }) + "\n";
-                controller.enqueue(encoder.encode(message));
+                if (isStreamClosed) return;
+                try {
+                    const message = JSON.stringify({ type, data }) + "\n";
+                    controller.enqueue(encoder.encode(message));
+                } catch (e) {
+                    console.error("Error sending event:", e);
+                    isStreamClosed = true;
+                }
             };
 
             try {
-                sendEvent("log", "Initializing visual browser agent...");
+                sendEvent("log", "Initializing visual browser agent (LangGraph + Gemini)...");
                 
-                browser = await chromium.launch({ headless: true }); // Use headless: false for debugging if needed, but true for prod
+                browser = await chromium.launch({ headless: true });
                 page = await browser.newPage();
-                
-                // Set viewport for consistent screenshots
                 await page.setViewportSize({ width: 1280, height: 800 });
 
-                await page.setViewportSize({ width: 1280, height: 800 });
+                // --- Define Graph State ---
+                const GraphState = Annotation.Root({
+                    currentUrl: Annotation<string>(),
+                    persona: Annotation<string>(),
+                    steps: Annotation<number>(),
+                    visitedUrls: Annotation<string[]>({ reducer: (cur, update) => cur.concat(update), default: () => [] }),
+                    screenshot: Annotation<string>(),
+                    links: Annotation<any[]>(),
+                    analysis: Annotation<any>(),
+                    nextUrl: Annotation<string>(), // Decided target
+                    done: Annotation<boolean>(),
+                });
 
-                let currentUrl = url;
-                const visitedUrls = new Set<string>(); // Track locally for hierarchy logic
+                // --- Define Nodes ---
                 
-                // maxSteps increased to allow for intermediate nodes traversal
-                const maxSteps = 10; 
+                // 1. Navigation Node
+                const navigationNode = async (state: typeof GraphState.State) => {
+                    let targetUrl = state.nextUrl || state.currentUrl; // Initial or next
+                    
+                    // Logic: Mark current as visited (before going? or after? logic says we are going there)
+                    // The original code marked it as visited inside the loop.
+                    
+                    sendEvent("visit", targetUrl);
+                    sendEvent("log", `Step ${state.steps}: Navigating to ${targetUrl}`);
 
-                for (let step = 1; step <= maxSteps; step++) {
-                    // Update state
-                    visitedUrls.add(currentUrl);
-                    visitedUrls.add(currentUrl.replace(/\/$/, "")); // Normalize
-                    
-                    sendEvent("visit", currentUrl); 
-                    sendEvent("log", `Step ${step}: Navigating to ${currentUrl}`);
-                    
                     try {
-                        await page.goto(currentUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
-                         // Wait a bit for visuals to settle
-                        await page.waitForTimeout(2000);
+                        await page!.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+                        await page!.waitForTimeout(2000);
                     } catch (e: any) {
-                        sendEvent("error", `Failed to load ${currentUrl}: ${e.message}`);
-                        break;
+                        sendEvent("error", `Failed to load ${targetUrl}: ${e.message}`);
+                        return { done: true }; 
                     }
 
-                    // 1. Take Screenshot
-                    const screenshotBuffer = await page.screenshot({ 
-                        fullPage: true, 
-                        type: 'jpeg', 
-                        quality: 50 
+                    // Hierarchy Logic Check (Record valid visit)
+                    // Original code added normalized versions.
+                    const newVisited = [targetUrl, targetUrl.replace(/\/$/, "")];
+
+                    const screenshotBuffer = await page!.screenshot({ 
+                        fullPage: true, type: 'jpeg', quality: 50 
                     });
                     const base64Image = screenshotBuffer.toString('base64');
                     
                     sendEvent("screenshot", base64Image);
                     sendEvent("log", "Analyzing page visuals...");
 
-                    // 2. Get Interactable Elements (Links) for decision making
-                    // This helps the LLM know what's actually clickable reliably
-                    const links = await page.evaluate(() => {
+                    // Get Links
+                    const links = await page!.evaluate(() => {
                         return Array.from(document.querySelectorAll('a[href]'))
                             .map(a => ({
                                 text: (a.textContent || '').trim().substring(0, 50),
                                 href: (a as HTMLAnchorElement).href
                             }))
                             .filter(l => l.text.length > 0 && l.href.startsWith('http'))
-                            .slice(0, 20); // Limit choices
+                            .slice(0, 20);
                     });
 
-                    // 3. Vision Analysis
-                    const visionModel = new ChatOllama({
-                        model: "qwen3-vl:8b-instruct", // Ensure this matches user's model
-                        temperature: 0.2, // Be precise
+                    return { 
+                        currentUrl: targetUrl, // Update current to where we actually are
+                        screenshot: base64Image,
+                        links: links,
+                        visitedUrls: newVisited,
+                        steps: state.steps + 1
+                    };
+                };
+
+                // 2. Analysis Node
+                const analysisNode = async (state: typeof GraphState.State) => {
+                    if (isStreamClosed) return { done: true };
+
+                    const visionModel = new ChatGoogleGenerativeAI({
+                        model: "gemini-2.5-flash",
+                        temperature: 0.2,
+                        // @ts-ignore
+                        modelKwargs: { response_mime_type: "application/json" }
                     });
 
                     const prompt = `
-                        You are a website user with this persona: "${personaContext}".
-                        You are looking at the page: ${currentUrl}.
+                        You are a website user with this persona: "${state.persona}".
+                        You are looking at the page: ${state.currentUrl}.
                         
                         1. Provide a brief critique of this page's design and usability based on your persona.
                         2. Decide which link from the following list you would click next to continue navigating.
                         
                         Available Selection:
-                        ${links.map((l, i) => `${i}. [${l.text}](${l.href})`).join('\n')}
+                        ${state.links.map((l, i) => `${i}. [${l.text}](${l.href})`).join('\n')}
                         
                         Return your response in JSON format:
                         {
@@ -114,97 +139,109 @@ export async function POST(req: NextRequest) {
                         }
                     `;
 
-                    // Note: LangChain Multimodal handling
-                    // Passing image content type based on LangChain Ollama specs
-                     const message = new HumanMessage({
+                    const message = new HumanMessage({
                         content: [
                             { type: "text", text: prompt },
                             {
                                 type: "image_url",
-                                image_url: `data:image/jpeg;base64,${base64Image}`,
+                                image_url: `data:image/jpeg;base64,${state.screenshot}`,
                             },
                         ],
                     });
 
                     const aiResponse = await visionModel.invoke([message]);
+                    
                     // Parse response safely
-                    const content = aiResponse.content.toString();
-                    
-                    // Simple parsing since model output might not be pure JSON
-                    // We'll try to extract the JSON block
-                    const jsonMatch = content.match(/\{[\s\S]*\}/);
-                    let decision = { critique: content, nextActionIndex: -1, reasoning: "" };
-                    
-                    if (jsonMatch) {
-                        try {
-                            decision = JSON.parse(jsonMatch[0]);
-                        } catch (e) { console.error("JSON Parse error", e)}
+                    let decision = { critique: "Failed to parse", nextActionIndex: -1, reasoning: "Error" };
+                    try {
+                        const content = aiResponse.content.toString();
+                         // Clean up potential markdown blocks if Gemini adds them despite JSON mode
+                        const cleanContent = content.replace(/^```json\s*/, '').replace(/\s*```$/, '');
+                        decision = JSON.parse(cleanContent);
+                    } catch (e) {
+                         console.error("JSON Parse error", e);
+                         // Fallback: try to find JSON object in string
+                         const match = aiResponse.content.toString().match(/\{[\s\S]*\}/);
+                         if (match) {
+                             try { decision = JSON.parse(match[0]); } catch (e2) {}
+                         }
                     }
 
                     sendEvent("analysis", decision);
 
-                    // 4. Navigate Next
-                    if (decision.nextActionIndex >= 0 && decision.nextActionIndex < links.length) {
-                        const nextLink = links[decision.nextActionIndex];
-                        const targetUrl = nextLink.href;
-                        
-                        // HIERARCHY CHECK: Ensure no skipping of parent nodes
-                        // 1. Get all ancestors of targetUrl
-                        // 2. Filter out those that are already visited (using our tracking set implicitly via events? No, need local state)
-                        // 3. If unvisited ancestors exist, override targetUrl to the shallowest one.
-                        
-                        // We need a local set of visited URLs since we can't query the frontend
-                        // The 'visitedUrls' set must be maintained outside the loop? 
-                        // Actually we can reconstruct it or just maintain it in the scope.
-                        // Let's assume 'visitedUrls' is available (I will wrap the loop to init it).
-                        
-                        let nextUrlToVisit = targetUrl;
+                    // Hierarchy Check & Next URL Logic
+                    let nextUrl = "";
+                    let done = false;
+
+                    if (decision.nextActionIndex >= 0 && decision.nextActionIndex < state.links.length) {
+                        const nextLink = state.links[decision.nextActionIndex];
+                        let targetUrl = nextLink.href;
                         let interceptionReason = "";
 
+                        // Hierarchy Enforcement
                         try {
                             const targetObj = new URL(targetUrl);
                             const pathSegments = targetObj.pathname.split('/').filter(p => p);
-                            
-                            // Build ancestors: /, /a, /a/b for target /a/b/c
                             let checkPath = targetObj.origin; 
                             const ancestors = [];
-                            
-                            // Check root first if we aren't there? (Usually we start there)
-                            
-                            for (let i = 0; i < pathSegments.length - 1; i++) { // -1 because we don't count the target itself as an ancestor
+                            for (let i = 0; i < pathSegments.length - 1; i++) { 
                                 checkPath = `${checkPath}/${pathSegments[i]}`;
                                 ancestors.push(checkPath);
                             }
 
-                            // Find the shallowest unvisited ancestor
-                            // visitedUrls is a Set<string>
-                            const unvisitedAncestor = ancestors.find(a => !visitedUrls.has(a) && !visitedUrls.has(a + "/"));
+                            // Check against visited set
+                            // state.visitedUrls is string[]
+                            const visitedSet = new Set(state.visitedUrls);
+                            const unvisitedAncestor = ancestors.find(a => !visitedSet.has(a) && !visitedSet.has(a + "/"));
                             
                             if (unvisitedAncestor) {
-                                nextUrlToVisit = unvisitedAncestor;
+                                targetUrl = unvisitedAncestor;
                                 interceptionReason = `(Intercepted to enforce hierarchical visit to parent: ${unvisitedAncestor})`;
                             }
-
                         } catch (e) { console.error("Url parse error", e); }
 
-                        sendEvent("action", `Clicking: ${nextLink.text} ${interceptionReason}`);
-                        
-                        // We treat the interception as a "visit" to that node
-                        currentUrl = nextUrlToVisit;
-                        // Events for 'visit' will happen at top of next loop
-                        
+                        sendEvent("action", `Clicking: ${state.links[decision.nextActionIndex].text} ${interceptionReason}`);
+                        nextUrl = targetUrl;
                     } else {
-                         sendEvent("log", "No relevant connection found. Ending session.");
-                         break;
+                        sendEvent("log", "No relevant connection found. Ending session.");
+                        done = true;
                     }
-                }
-                
+
+                    return { analysis: decision, nextUrl, done };
+                };
+
+                // --- Build Graph ---
+                const workflow = new StateGraph(GraphState)
+                    .addNode("navigate", navigationNode)
+                    .addNode("analyze", analysisNode)
+                    .addEdge(START, "navigate")
+                    .addEdge("navigate", "analyze")
+                    .addConditionalEdges("analyze", (state) => {
+                        if (state.done || state.steps >= 10) return "end"; // Max steps limit hardcoded
+                        return "navigate";
+                    }, {
+                        navigate: "navigate",
+                        end: END
+                    });
+
+                const app = workflow.compile();
+
+                // --- Run Graph ---
+                await app.invoke({
+                    currentUrl: url, 
+                    nextUrl: url, // First logical target is the start url
+                    persona: personaContext,
+                    steps: 1, // Start at step 1
+                    visitedUrls: [],
+                });
+
                 sendEvent("complete", "Session finished.");
 
             } catch (err: any) {
                 console.error("Agent error:", err);
                 sendEvent("error", err.message);
             } finally {
+                isStreamClosed = true;
                 if (browser) await browser.close();
                 controller.close();
             }
