@@ -25,10 +25,10 @@ export function AgentLogs({ logs }: AgentLogsProps) {
     }, [logs]);
 
     return (
-        <Card className="h-full shadow-lg border-2 flex flex-col overflow-hidden">
-            <CardHeader className="border-b bg-muted/20 pb-3 py-3">
+        <Card className="h-full shadow-lg border flex flex-col overflow-hidden">
+            <CardHeader className="border-b bg-primary/5 pb-3 py-3">
                 <CardTitle className="flex items-center gap-2 text-sm">
-                    <Terminal className="w-4 h-4" />
+                    <Terminal className="w-4 h-4 text-primary" />
                     Agent Logs
                 </CardTitle>
             </CardHeader>
@@ -45,7 +45,7 @@ export function AgentLogs({ logs }: AgentLogsProps) {
                                 {new Date(log.timestamp).toLocaleTimeString([], { hour12: false, minute: '2-digit', second: '2-digit' })}
                             </span>
                             <div className="break-words w-full">
-                                {log.type === 'action' && <span className="text-blue-500 font-bold">➢ ACTION: </span>}
+                                {log.type === 'action' && <span className="text-primary font-bold">➢ ACTION: </span>}
                                 {log.type === 'error' && <span className="text-red-500 font-bold">✕ ERROR: </span>}
 
                                 {log.type === 'analysis' ? (

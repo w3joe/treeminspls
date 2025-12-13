@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import Link from "next/link"
 import { SitemapVisualizer } from "@/components/SitemapVisualizer"
 import { ScreenshotCard } from "@/components/ScreenshotCard"
-import { ArrowRight, RotateCcw, User, Play, Loader2 } from "lucide-react"
+import { ArrowRight, RotateCcw, User, Play, Loader2, TreePine } from "lucide-react"
 import { FeedbackSummary } from "@/components/FeedbackSummary"
 import { FeatureProposals } from "@/components/FeatureProposals"
 import { PersonaProfileCard } from "@/components/PersonaProfileCard"
@@ -85,25 +85,69 @@ function ResultContent() {
         }
     }, [step, isRunning, startAgent, url, context, handleUrlVisited]);
 
-    // Synthesis Effect
+    // Synthesis Effect - handles streaming response
     useEffect(() => {
         if (step === 3 && !synthesisData) {
             const fetchSynthesis = async () => {
                 try {
-                    const stored = localStorage.getItem("treeminspls_critiques")
-                    const critiques = stored ? JSON.parse(stored) : []
+                    const storedCritiques = localStorage.getItem("treeminspls_critiques")
+                    const critiques = storedCritiques ? JSON.parse(storedCritiques) : []
 
-                    // Only clean critiques if we have them, otherwise send empty array (API handles error)
+                    const storedScreenshots = localStorage.getItem("treeminspls_screenshots")
+                    const images = storedScreenshots ? JSON.parse(storedScreenshots) : []
 
                     const res = await fetch("/api/synthesize", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ critiques, persona: result })
+                        body: JSON.stringify({ critiques, persona: result, images })
                     })
 
-                    if (res.ok) {
-                        const data = await res.json()
-                        setSynthesisData(data)
+                    if (!res.ok || !res.body) {
+                        console.error("Synthesis request failed");
+                        return;
+                    }
+
+                    // Handle streaming response
+                    const reader = res.body.getReader();
+                    const decoder = new TextDecoder();
+                    let buffer = "";
+                    let tempSummary: any = null;
+                    let tempFeatures: any[] = [];
+
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+
+                        buffer += decoder.decode(value, { stream: true });
+                        const lines = buffer.split("\n");
+                        buffer = lines.pop() || "";
+
+                        for (const line of lines) {
+                            if (!line.trim()) continue;
+
+                            try {
+                                const event = JSON.parse(line);
+
+                                if (event.type === "summary") {
+                                    tempSummary = event.data;
+                                    setSynthesisData({ summary: tempSummary, features: tempFeatures });
+                                } else if (event.type === "feature") {
+                                    tempFeatures.push(event.data);
+                                    setSynthesisData({ summary: tempSummary, features: [...tempFeatures] });
+                                } else if (event.type === "complete") {
+                                    setSynthesisData(event.data);
+                                    // Clear storage after successful synthesis
+                                    localStorage.removeItem("treeminspls_critiques");
+                                    localStorage.removeItem("treeminspls_screenshots");
+                                } else if (event.type === "status") {
+                                    console.log("Status:", event.data);
+                                } else if (event.type === "error") {
+                                    console.error("Synthesis error:", event.data);
+                                }
+                            } catch (e) {
+                                console.error("Parse error:", e);
+                            }
+                        }
                     }
                 } catch (e) { console.error("Synthesis failed", e) }
             }
@@ -202,16 +246,16 @@ function ResultContent() {
                             return parsedData ? (
                                 <PersonaProfileCard data={parsedData} />
                             ) : (
-                                <Card className="h-full shadow-lg border-2 bg-white/50 backdrop-blur-sm">
+                                <Card className="h-full shadow-lg border bg-white/50 backdrop-blur-sm">
                                     <CardHeader className="border-b bg-muted/20">
                                         <CardTitle className="flex items-center gap-2">
-                                            <User className="w-5 h-5 text-blue-600" />
+                                            <User className="w-5 h-5 text-primary" />
                                             Persona Generation
                                         </CardTitle>
                                     </CardHeader>
                                     <CardContent className="flex flex-col items-center justify-center h-[600px] p-4 text-muted-foreground gap-4">
                                         <div className="flex flex-col items-center gap-2">
-                                            <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
+                                            <Loader2 className="h-8 w-8 animate-spin text-primary" />
                                             <p className="font-medium">Generating persona profile...</p>
                                         </div>
                                     </CardContent>
@@ -263,6 +307,40 @@ function ResultContent() {
                     className={`transition-all duration-700 ease-in-out absolute top-0 left-0 w-full h-full flex gap-6 ${step === 3 ? "opacity-100 translate-x-0 z-20" : "opacity-0 translate-x-full z-0 pointer-events-none"
                         }`}
                 >
+                    {/* Prominent Loading Overlay */}
+                    {step === 3 && !synthesisData && (
+                        <div className="absolute inset-0 z-50 bg-white flex items-center justify-center">
+                            <div className="text-center space-y-8">
+                                {/* Animated Logo/Icon */}
+                                <div className="relative">
+                                    <div className="w-24 h-24 mx-auto rounded-2xl bg-primary/20 flex items-center justify-center animate-pulse">
+                                        <TreePine className="w-12 h-12 text-primary" />
+                                    </div>
+                                    <div className="absolute -bottom-2 -right-2 w-10 h-10 rounded-full bg-primary flex items-center justify-center">
+                                        <Loader2 className="w-5 h-5 text-primary-foreground animate-spin" />
+                                    </div>
+                                </div>
+                                
+                                {/* Text */}
+                                <div className="space-y-3">
+                                    <h2 className="text-3xl font-bold text-foreground">
+                                        Generating UX Analysis
+                                    </h2>
+                                    <p className="text-lg text-muted-foreground max-w-md mx-auto">
+                                        AI is analyzing your session and preparing recommendations...
+                                    </p>
+                                </div>
+                                
+                                {/* Progress Dots */}
+                                <div className="flex justify-center gap-2">
+                                    <div className="w-3 h-3 rounded-full bg-primary animate-bounce" style={{ animationDelay: '0ms' }} />
+                                    <div className="w-3 h-3 rounded-full bg-primary/70 animate-bounce" style={{ animationDelay: '150ms' }} />
+                                    <div className="w-3 h-3 rounded-full bg-primary/40 animate-bounce" style={{ animationDelay: '300ms' }} />
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                    
                     <div className="w-1/2 h-full">
                         <FeedbackSummary data={synthesisData} />
                     </div>
@@ -276,6 +354,12 @@ function ResultContent() {
             {/* Sticky Bottom Actions */}
             <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50">
                 <div className="bg-background/80 backdrop-blur-md border shadow-2xl rounded-full px-8 py-3 flex items-center gap-4 transition-all hover:scale-105">
+                    {step === 3 && (
+                        <Button variant="ghost" onClick={() => setStep(2)} size="lg" className="rounded-full">
+                            Back to Testing
+                        </Button>
+                    )}
+                    
                     {step === 3 && synthesisData && (
                         <Button variant="outline" asChild size="lg" className="rounded-full">
                             <Link href="/"><RotateCcw className="w-4 h-4 mr-2" /> New Analysis</Link>
@@ -285,7 +369,7 @@ function ResultContent() {
                     {step === 1 && (
                         <Button
                             size="lg"
-                            className="rounded-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white border-0"
+                            className="rounded-full bg-primary hover:bg-primary/90 text-primary-foreground border-0"
                             onClick={() => setStep(2)}
                             disabled={!isComplete}
                         >
@@ -323,19 +407,13 @@ function ResultContent() {
 
                             <Button
                                 size="lg"
-                                className="rounded-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white border-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                                className="rounded-full bg-primary hover:bg-primary/90 text-primary-foreground border-0 disabled:opacity-50 disabled:cursor-not-allowed"
                                 onClick={() => setStep(3)}
                                 disabled={isRunning}
                             >
                                 Generate Final Report <ArrowRight className="w-4 h-4 ml-2" />
                             </Button>
                         </>
-                    )}
-
-                    {step === 3 && (
-                        <Button variant="ghost" onClick={() => setStep(2)} size="lg" className="rounded-full">
-                            Back to Testing
-                        </Button>
                     )}
                 </div>
             </div>
@@ -347,9 +425,11 @@ export default function ResultPage() {
     return (
         <Suspense fallback={<div className="flex items-center justify-center min-h-screen">Loading...</div>}>
             <div className="min-h-screen bg-background flex flex-col font-sans selection:bg-primary/20 pt-20">
-                <header className="fixed top-0 left-0 right-0 border-b bg-background/95 backdrop-blur z-50 h-16 flex items-center justify-between px-8">
-                    <Link href="/" className="font-bold text-xl tracking-tighter flex items-center gap-2">
-                        <span className="bg-primary text-primary-foreground px-2 py-1 rounded text-sm">AI</span>
+                <header className="fixed top-0 left-0 right-0 border-b bg-white/95 backdrop-blur z-50 h-16 flex items-center justify-between px-8">
+                    <Link href="/" className="font-bold text-lg tracking-tight flex items-center gap-2">
+                        <div className="w-9 h-9 rounded-lg bg-primary flex items-center justify-center">
+                            <TreePine className="w-5 h-5 text-primary-foreground" />
+                        </div>
                         treeminspls
                     </Link>
                     <GitHubConnectButton />

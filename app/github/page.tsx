@@ -13,6 +13,7 @@ interface GitHubSettings {
   repo: string;
   branch: string;
   geminiApiKey?: string; // Optional: Pass to workflow, or use repo secret
+  websiteUrl?: string; // The deployed website URL to analyze
   connected?: boolean;
   workflowSetup?: boolean;
   repoUrl?: string;
@@ -239,6 +240,19 @@ export default function GitHubPage() {
             </div>
 
             <div className="space-y-2 pt-4 border-t">
+              <Label htmlFor="websiteUrl">Deployed Website URL</Label>
+              <Input
+                id="websiteUrl"
+                placeholder="https://your-app.vercel.app"
+                value={settings.websiteUrl || ""}
+                onChange={(e) => setSettings({ ...settings, websiteUrl: e.target.value })}
+              />
+              <p className="text-xs text-muted-foreground">
+                The live URL of the website you want to analyze with the UX agent
+              </p>
+            </div>
+
+            <div className="space-y-2 pt-4 border-t">
               <Label htmlFor="geminiApiKey">Gemini API Key (Optional)</Label>
               <Input
                 id="geminiApiKey"
@@ -399,6 +413,21 @@ export default function GitHubPage() {
                   >
                     {settings.repo}
                   </a>
+                </div>
+                <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
+                  <span>Website URL</span>
+                  {settings.websiteUrl ? (
+                    <a 
+                      href={settings.websiteUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-primary underline truncate max-w-[200px]"
+                    >
+                      {settings.websiteUrl}
+                    </a>
+                  ) : (
+                    <span className="text-amber-600">Not configured</span>
+                  )}
                 </div>
                 <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
                   <span>Workflow Status</span>

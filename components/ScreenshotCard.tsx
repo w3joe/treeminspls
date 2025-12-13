@@ -1,7 +1,7 @@
 "use client";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { MonitorPlay, Loader2, Play } from "lucide-react"
+import { MonitorPlay, Loader2, Play, TreePine } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
 interface ScreenshotCardProps {
@@ -14,11 +14,11 @@ interface ScreenshotCardProps {
 export function ScreenshotCard({ currentImage, isRunning, onStart, hasUrl }: ScreenshotCardProps) {
 
     return (
-        <Card className="h-full shadow-lg border-2 flex flex-col overflow-hidden">
-            <CardHeader className="border-b bg-muted/20 pb-3">
+        <Card className="h-full shadow-lg border flex flex-col overflow-hidden">
+            <CardHeader className="border-b bg-primary/5 pb-3">
                 <div className="flex items-center justify-between">
                     <CardTitle className="flex items-center gap-2">
-                        <MonitorPlay className="w-5 h-5" />
+                        <MonitorPlay className="w-5 h-5 text-primary" />
                         Visual Agent Verification
                     </CardTitle>
 

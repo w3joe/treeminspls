@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 // import { Progress } from "@/components/ui/progress"  <-- Removed
 
 // Using standard div for progress to avoid shadcn install dep overhead if missing
-import { CheckCircle2, XCircle, BrainCircuit } from "lucide-react"
+import { CheckCircle2, XCircle, TreePine } from "lucide-react"
 
 interface FeedbackSummaryProps {
     data: any;
@@ -15,17 +15,17 @@ export function FeedbackSummary({ data, streamingText }: FeedbackSummaryProps) {
   // Show streaming text while analysis is being generated
   if (!data && streamingText) {
     return (
-      <Card className="h-full shadow-lg border-2 flex flex-col overflow-hidden">
-        <CardHeader className="bg-gradient-to-r from-blue-50 to-indigo-50 border-b pb-6">
+      <Card className="h-full shadow-lg border flex flex-col overflow-hidden">
+        <CardHeader className="bg-primary/5 border-b pb-6">
           <CardTitle className="flex items-center gap-2 text-2xl">
-            <BrainCircuit className="w-6 h-6 text-indigo-600 animate-pulse" />
+            <TreePine className="w-6 h-6 text-primary animate-pulse" />
             Generating UX Analysis...
           </CardTitle>
         </CardHeader>
         <CardContent className="p-6 overflow-y-auto">
           <div className="font-mono text-sm text-muted-foreground whitespace-pre-wrap">
             {streamingText}
-            <span className="inline-block w-2 h-4 bg-indigo-600 animate-pulse ml-1"></span>
+            <span className="inline-block w-2 h-4 bg-primary animate-pulse ml-1"></span>
           </div>
         </CardContent>
       </Card>
@@ -50,12 +50,12 @@ export function FeedbackSummary({ data, streamingText }: FeedbackSummaryProps) {
   const { ux_score, strengths, weaknesses, narrative } = data.summary;
 
   return (
-    <Card className="h-full shadow-lg border-2 flex flex-col overflow-hidden">
-      <CardHeader className="bg-gradient-to-r from-blue-50 to-indigo-50 border-b pb-6">
+    <Card className="h-full shadow-lg border flex flex-col overflow-hidden">
+      <CardHeader className="bg-primary/5 border-b pb-6">
          <div className="flex justify-between items-start">
             <div>
                 <CardTitle className="flex items-center gap-2 text-2xl">
-                    <BrainCircuit className="w-6 h-6 text-indigo-600" />
+                    <TreePine className="w-6 h-6 text-primary" />
                     UX Synthesis
                 </CardTitle>
                 <CardDescription className="mt-2 text-base">
@@ -63,14 +63,14 @@ export function FeedbackSummary({ data, streamingText }: FeedbackSummaryProps) {
                 </CardDescription>
             </div>
             <div className="text-right">
-                <div className="text-4xl font-bold text-indigo-600">{ux_score}</div>
+                <div className="text-4xl font-bold text-primary">{ux_score}</div>
                 <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">UX Score</div>
             </div>
          </div>
          {/* Custom Progress Bar */}
-         <div className="mt-4 h-3 w-full bg-indigo-100 rounded-full overflow-hidden">
+         <div className="mt-4 h-3 w-full bg-primary/20 rounded-full overflow-hidden">
             <div 
-                className="h-full bg-indigo-600 transition-all duration-1000 ease-out"
+                className="h-full bg-primary transition-all duration-1000 ease-out"
                 style={{ width: `${ux_score}%` }} 
             />
          </div>

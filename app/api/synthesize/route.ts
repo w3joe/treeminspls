@@ -7,7 +7,7 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 // 💰 COST CONTROL FLAGS - Toggle to save API credits
 // ============================================
 const ENABLE_VISION_ANALYSIS = true;      // Set to false to skip Gemini Vision analysis
-const ENABLE_IMAGE_GENERATION = false;     // Set to false to skip Gemini 3 Pro Image generation
+const ENABLE_IMAGE_GENERATION = true;     // Set to false to skip Gemini 3 Pro Image generation
 // ============================================
 
 // Simple prompt template
@@ -47,7 +47,7 @@ Classification rules:
 - "feature": A new capability or enhancement that doesn't currently exist
 - "bugfix": A problem with existing functionality that needs correction
 
-Generate exactly 3 recommendations.
+Generate exactly 2 recommendations.
 `;
 
 export async function POST(req: NextRequest) {

@@ -60,7 +60,17 @@ export function useVisualAgent() {
                     try {
                         const msg = JSON.parse(line)
                         if (msg.type === "screenshot") {
-                            setCurrentImage(msg.data)
+                            // msg.data contains { image, url, title, description, h1, timestamp }
+                            setCurrentImage(msg.data.image)
+                            
+                            // Also store full screenshot metadata for later use
+                            try {
+                                const stored = localStorage.getItem("treeminspls_screenshots");
+                                const screenshots = stored ? JSON.parse(stored) : [];
+                                screenshots.push(msg.data);
+                                if (screenshots.length > 20) screenshots.shift(); // Keep last 20
+                                localStorage.setItem("treeminspls_screenshots", JSON.stringify(screenshots));
+                            } catch (e) { console.error("Screenshot storage error", e); }
                         } else if (msg.type === "visit") {
                             if (onUrlVisited) onUrlVisited(msg.data);
                         } else {

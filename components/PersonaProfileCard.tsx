@@ -38,12 +38,12 @@ export function PersonaProfileCard({ data }: { data: PersonaData }) {
         : "US";
 
     return (
-        <Card className="h-full shadow-lg border-2 flex flex-col overflow-hidden bg-white/50 backdrop-blur-sm">
+        <Card className="h-full shadow-lg border flex flex-col overflow-hidden bg-white/50 backdrop-blur-sm">
             {/* Header / Cover Area */}
-            <div className="h-24 bg-gradient-to-r from-blue-600 to-indigo-600 relative">
+            <div className="h-24 bg-gradient-to-r from-primary to-primary/80 relative">
                 <div className="absolute -bottom-10 left-6">
                     <Avatar className="w-20 h-20 border-4 border-white shadow-md">
-                        <AvatarImage src={`https://api.dicebear.com/9.x/avataaars/svg?seed=${name}&backgroundColor=b6e3f4`} />
+                        <AvatarImage src={`https://api.dicebear.com/9.x/avataaars/svg?seed=${name}&backgroundColor=c6f7e2`} />
                         <AvatarFallback>{initials}</AvatarFallback>
                     </Avatar>
                 </div>
@@ -70,7 +70,7 @@ export function PersonaProfileCard({ data }: { data: PersonaData }) {
                 {/* Tags / Badges */}
                 <div className="flex flex-wrap gap-2 mt-4">
                     {psychographics.values.slice(0, 3).map((val, i) => (
-                        <Badge key={i} variant="secondary" className="bg-blue-50 text-blue-700 hover:bg-blue-100 border-blue-100">
+                        <Badge key={i} variant="secondary" className="bg-primary/10 text-primary hover:bg-primary/20 border-primary/20">
                             <Heart className="w-3 h-3 mr-1" /> {val}
                         </Badge>
                     ))}
@@ -116,9 +116,9 @@ export function PersonaProfileCard({ data }: { data: PersonaData }) {
                 </div>
 
                 <div className="grid grid-cols-1 gap-4">
-                    <div className="bg-slate-50 p-4 rounded-lg border">
+                    <div className="bg-muted/30 p-4 rounded-lg border">
                         <h4 className="text-sm font-semibold flex items-center gap-2 mb-2">
-                            <Monitor className="w-4 h-4 text-indigo-500" /> Browsing Style
+                            <Monitor className="w-4 h-4 text-primary" /> Browsing Style
                         </h4>
                         <p className="text-sm text-muted-foreground leading-relaxed">
                             {browsing_behavior}

@@ -2,12 +2,13 @@
 
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Copy, FileCode, Check, Bug, Sparkles, Image as ImageIcon, Loader2, Github } from "lucide-react"
+import { Copy, FileCode, Check, Bug, Sparkles, Image as ImageIcon, Loader2, Github, TreePine } from "lucide-react"
 import { useState, useEffect } from "react"
 
 interface FeatureProposalsProps {
     data: any;
     images?: any[];
+    expectedCount?: number; // Expected number of features (default 3)
 }
 
 interface GitHubSettings {
@@ -17,10 +18,8 @@ interface GitHubSettings {
     geminiApiKey?: string;
 }
 
-export function FeatureProposals({ data, images }: FeatureProposalsProps) {
-    if (!data) return <div className="animate-pulse h-full bg-muted/20 rounded-lg" />;
-    if (data.error || !data.features) return null;
-
+export function FeatureProposals({ data, images, expectedCount = 2 }: FeatureProposalsProps) {
+    // Hooks must be called before any conditional returns
     const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
     const [exportingIndex, setExportingIndex] = useState<number | null>(null);
     const [exportedIndices, setExportedIndices] = useState<Set<number>>(new Set());
@@ -32,6 +31,12 @@ export function FeatureProposals({ data, images }: FeatureProposalsProps) {
             setGithubSettings(JSON.parse(stored));
         }
     }, []);
+
+    // Early returns after hooks
+    if (!data) return <div className="animate-pulse h-full bg-muted/20 rounded-lg" />;
+    if (data.error || !data.features) return null;
+    
+    const isStillLoading = data.features.length < expectedCount;
 
     const handleCopy = (text: string, index: number) => {
         navigator.clipboard.writeText(text);
@@ -122,16 +127,22 @@ export function FeatureProposals({ data, images }: FeatureProposalsProps) {
     return (
         <div className="h-full flex flex-col gap-4 overflow-y-auto pr-1">
              <div className="flex items-center gap-2 mb-2">
-                <FileCode className="w-5 h-5 text-indigo-600" />
+                <TreePine className="w-5 h-5 text-primary" />
                 <h3 className="text-lg font-bold">Recommended Features</h3>
+                {isStillLoading && (
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground ml-auto">
+                        <Loader2 className="w-3 h-3 animate-spin text-primary" />
+                        <span>Loading {data.features.length}/{expectedCount}...</span>
+                    </div>
+                )}
              </div>
              
              {data.features.map((feature: any, i: number) => (
-                 <Card key={i} className="border-l-4 border-l-indigo-500 shadow-sm hover:shadow-md transition-shadow">
+                 <Card key={i} className="border-l-4 border-l-primary shadow-sm hover:shadow-md transition-shadow">
                     <CardHeader className="pb-2">
                         <CardTitle className="text-base font-bold flex justify-between items-start">
                             {feature.title}
-                            <span className="text-xs font-normal bg-indigo-50 text-indigo-700 px-2 py-1 rounded-full border border-indigo-100">
+                            <span className="text-xs font-normal bg-primary/10 text-primary px-2 py-1 rounded-full border border-primary/20">
                                 Priority High
                             </span>
                         </CardTitle>
@@ -164,7 +175,7 @@ export function FeatureProposals({ data, images }: FeatureProposalsProps) {
                                     {!feature.annotationData?.isGenerated && feature.annotationData?.summary?.includes('generating') && (
                                         <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
                                             <div className="bg-white px-4 py-3 rounded-lg shadow-xl flex items-center gap-3">
-                                                <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-indigo-600"></div>
+                                                <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-primary"></div>
                                                 <span className="text-sm font-medium">Generating annotations...</span>
                                             </div>
                                         </div>
@@ -175,11 +186,11 @@ export function FeatureProposals({ data, images }: FeatureProposalsProps) {
                                 {feature.annotationData && feature.annotationData.summary && (
                                     <div className={`px-3 py-2 text-xs border-t ${
                                         feature.annotationData.isGenerated 
-                                            ? 'bg-gradient-to-r from-purple-50 to-pink-50 text-purple-900' 
-                                            : 'bg-slate-100 text-slate-700'
+                                            ? 'bg-primary/5 text-foreground' 
+                                            : 'bg-muted text-muted-foreground'
                                     }`}>
-                                        <strong className={feature.annotationData.isGenerated ? 'text-purple-700' : 'text-indigo-700'}>
-                                            {feature.annotationData.isGenerated ? '🎨 Gemini 3 Pro Image:' : 'ℹ️ Status:'}
+                                        <strong className="text-primary">
+                                            {feature.annotationData.isGenerated ? '🎨 AI Generated:' : 'ℹ️ Status:'}
                                         </strong> {feature.annotationData.summary}
                                     </div>
                                 )}
@@ -198,7 +209,7 @@ export function FeatureProposals({ data, images }: FeatureProposalsProps) {
                          <Button 
                             variant="outline" 
                             size="sm" 
-                            className="flex-1 gap-2 hover:bg-indigo-50 hover:text-indigo-600 hover:border-indigo-200 transition-colors"
+                            className="flex-1 gap-2 hover:bg-primary/10 hover:text-primary hover:border-primary/30 transition-colors"
                             onClick={() => handleCopy(feature.spec, i)}
                         >
                             {copiedIndex === i ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
@@ -214,8 +225,8 @@ export function FeatureProposals({ data, images }: FeatureProposalsProps) {
                                     size="sm" 
                                     className={`flex-1 gap-2 transition-colors ${
                                         isExported 
-                                            ? "bg-green-600 hover:bg-green-700 text-white" 
-                                            : "hover:bg-slate-900 hover:text-white"
+                                            ? "bg-primary hover:bg-primary/90 text-primary-foreground" 
+                                            : "hover:bg-primary hover:text-primary-foreground hover:border-primary"
                                     }`}
                                     onClick={() => handleExportToGitHub(feature, i)}
                                     disabled={isExporting || isExported}
