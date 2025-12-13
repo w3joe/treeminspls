@@ -54,6 +54,95 @@ export function ScreenshotCard({ currentImage, isRunning, onStart, hasUrl }: Scr
                             Browsing...
                         </div>
                     )}
+        while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            
+            buffer += decoder.decode(value, { stream: true });
+            
+            // Process complete lines
+            const lines = buffer.split("\n");
+            // Keep the last chunk as it might be incomplete (unless it ends with \n, then it's empty)
+            buffer = lines.pop() || "";
+
+            for (const line of lines) {
+                if (!line.trim()) continue;
+                try {
+                    const msg = JSON.parse(line)
+                    if (msg.type === "screenshot") {
+                         // msg.data now contains { image, url, title, description, h1, timestamp }
+                         setCurrentImage(msg.data.image)
+                         try {
+                             const stored = localStorage.getItem("treeminspls_screenshots");
+                             const screenshots = stored ? JSON.parse(stored) : [];
+                             // Store full metadata object
+                             screenshots.push(msg.data); 
+                             if (screenshots.length > 20) screenshots.shift(); // Keep last 20
+                             localStorage.setItem("treeminspls_screenshots", JSON.stringify(screenshots));
+                         } catch (e) { console.error("Snapshot storage error", e); }
+                    } else if (msg.type === "visit") {
+                         if (onUrlVisited) onUrlVisited(msg.data);
+                    } else {
+                         setLogs(prev => [...prev, { type: msg.type, data: msg.data, timestamp: Date.now() }]);
+                         
+                         // Persist critiques
+                         if (msg.type === "analysis") {
+                             try {
+                                 const stored = localStorage.getItem("treeminspls_critiques");
+                                 const critiques = stored ? JSON.parse(stored) : [];
+                                 critiques.push({
+                                     critique: msg.data.critique,
+                                     reasoning: msg.data.reasoning, // Capture reasoning too
+                                     timestamp: Date.now()
+                                 });
+                                 localStorage.setItem("treeminspls_critiques", JSON.stringify(critiques));
+                             } catch (err) { console.error("Storage error", err); }
+                         }
+                    }
+                } catch (e) {
+                    console.error("Parse error", e);
+                    // Don't crash, just log. 
+                    // In a perfect world we might want to recover, but ignoring bad frames is okay for streaming.
+                }
+            }
+        }
+        
+    } catch (e: any) {
+        if (e.name === 'AbortError') return; // Expected on stop
+        setLogs(prev => [...prev, { type: "error", data: e.message, timestamp: Date.now() }])
+    } finally {
+        setIsRunning(false)
+        abortControllerRef.current = null;
+    }
+  }
+
+  return (
+    <Card className="h-full shadow-lg border-2 flex flex-col">
+      <CardHeader className="border-b bg-muted/20 pb-3">
+        <div className="flex items-center justify-between">
+            <CardTitle className="flex items-center gap-2">
+                <MonitorPlay className="w-5 h-5" />
+                Visual Agent Verification
+            </CardTitle>
+            
+             <div className="flex gap-2">
+                {isRunning ? (
+                    <Button size="sm" variant="destructive" onClick={stopAgent} className="gap-2">
+                         <div className="w-3 h-3 bg-white rounded-sm" />
+                         Stop Agent
+                    </Button>
+                ) : (
+                    <Button size="sm" onClick={startAgent} disabled={!url} className="gap-2">
+                        <Play className="w-3 h-3" />
+                        Start Auto-Pilot
+                    </Button>
+                )}
+            </div>
+
+            {isRunning && (
+                <div className="absolute right-32 flex items-center gap-2 text-primary text-sm font-medium animate-pulse">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Browsing...
                 </div>
             </CardHeader>
 
