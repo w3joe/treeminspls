@@ -69,17 +69,9 @@ export function FeatureProposals({ data, images }: FeatureProposalsProps) {
                                 <div className="relative">
                                     <img 
                                         src={`data:image/jpeg;base64,${feature.annotatedImage}`}
-                                        alt={`${feature.annotationData?.isGenerated ? 'AI-annotated' : ''} screenshot for ${feature.title}`}
+                                        alt={`Screenshot for ${feature.title}`}
                                         className="w-full h-auto"
                                     />
-                                    
-                                    {/* Badge indicating AI-generated image */}
-                                    {feature.annotationData?.isGenerated && (
-                                        <div className="absolute top-2 right-2 bg-gradient-to-r from-purple-600 to-pink-600 text-white px-3 py-1.5 rounded-full text-[10px] font-bold shadow-lg flex items-center gap-1.5 animate-in fade-in slide-in-from-top-2 duration-500">
-                                            <Sparkles className="w-3.5 h-3.5" />
-                                            Gemini 3 Pro Generated
-                                        </div>
-                                    )}
                                     
                                     {/* Loading indicator if generation is in progress */}
                                     {!feature.annotationData?.isGenerated && feature.annotationData?.summary?.includes('generating') && (

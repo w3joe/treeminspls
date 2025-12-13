@@ -62,96 +62,127 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "No screenshots available" }, { status: 400 });
     }
 
+    const encoder = new TextEncoder();
+
+    // Create a streaming response
+    const stream = new ReadableStream({
+      async start(controller) {
+        // Helper to send events (defined outside try-catch for error handling)
+        const sendEvent = (type: string, data: any) => {
+          const message = JSON.stringify({ type, data }) + "\n";
+          controller.enqueue(encoder.encode(message));
+        };
+
+        try {
+          sendEvent("status", "Initializing AI analysis...");
+
     const chatModel = new ChatGoogleGenerativeAI({
       model: "gemini-2.5-flash",
       temperature: 0.3,
       // @ts-ignore
       modelKwargs: {
-        response_mime_type: "application/json", // Force JSON mode
+              response_mime_type: "application/json",
       },
     });
 
-    // Prepare screenshots metadata (without full base64 to reduce token usage)
-    const screenshotsMetadata = images.map((img: any, idx: number) => ({
-      index: idx,
-      url: img.url,
-      title: img.title,
-      description: img.description,
-      h1: img.h1
-    }));
+          // Prepare screenshots metadata
+          const screenshotsMetadata = images.map((img: any, idx: number) => ({
+            index: idx,
+            url: img.url,
+            title: img.title,
+            description: img.description,
+            h1: img.h1
+          }));
 
     const userMessage = `
     Persona: ${persona}
     
     Session Critiques:
     ${JSON.stringify(critiques, null, 2)}
-    
-    Available Screenshots:
-    ${JSON.stringify(screenshotsMetadata, null, 2)}
+          
+          Available Screenshots:
+          ${JSON.stringify(screenshotsMetadata, null, 2)}
     `;
 
-    const response = await chatModel.invoke([
-        new SystemMessage(SYSTEM_PROMPT),
-        new HumanMessage(userMessage)
-    ]);
+          sendEvent("status", "Analyzing UX patterns...");
 
-    // Parse the JSON output
-    let contentStr = typeof response.content === 'string' ? response.content : JSON.stringify(response.content);
-    contentStr = contentStr.replace(/^```json\s*/, '').replace(/\s*```$/, '');
-    
-    const result = JSON.parse(contentStr);
+          // Use streaming for the analysis
+          const stream = await chatModel.stream([
+              new SystemMessage(SYSTEM_PROMPT),
+              new HumanMessage(userMessage)
+          ]);
 
-    // Two-step process: Analyze screenshot with Vision, then generate annotated image with Gemini 3 Pro Image
-    const GOOGLE_API_KEY = process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY;
-    
-    if (!GOOGLE_API_KEY) {
-      console.error("Google API key not found");
-      return NextResponse.json({
-        ...result,
-        features: result.features.map((f: any) => ({
-          ...f,
-          screenshotImage: images[f.screenshotIndex]?.image,
-          screenshotUrl: images[f.screenshotIndex]?.url,
-          screenshotTitle: images[f.screenshotIndex]?.title,
-          annotatedImage: images[f.screenshotIndex]?.image,
-          annotationData: { summary: "API key not configured for image generation" }
-        }))
-      });
-    }
-
-    // Initialize vision model for analysis
-    const visionModel = new ChatGoogleGenerativeAI({
-      model: "gemini-2.0-flash-exp",
-      temperature: 0.4,
-    });
-
-    // Process each feature to generate annotated images
-    const featuresWithImages = await Promise.all(
-      result.features.map(async (feature: any) => {
-        try {
-          const screenshotData = images[feature.screenshotIndex];
-          if (!screenshotData) {
-            console.error(`Screenshot index ${feature.screenshotIndex} not found`);
-            return { ...feature, annotatedImage: null };
+          let fullContent = "";
+          for await (const chunk of stream) {
+            if (chunk.content) {
+              const chunkText = chunk.content.toString();
+              fullContent += chunkText;
+              // Stream the raw content as it arrives
+              sendEvent("chunk", chunkText);
+            }
           }
 
-          console.log(`\n=== Processing: ${feature.title} ===`);
+          // Parse the complete JSON output
+          let contentStr = fullContent.replace(/^```json\s*/, '').replace(/\s*```$/, '');
+          const result = JSON.parse(contentStr);
 
-          // Check if API calls are enabled
-          if (!ENABLE_VISION_ANALYSIS && !ENABLE_IMAGE_GENERATION) {
-            console.log(`⚠️  Vision & Image Generation DISABLED - Using original screenshot`);
-            return {
-              ...feature,
-              screenshotImage: screenshotData.image,
-              screenshotUrl: screenshotData.url,
-              screenshotTitle: screenshotData.title,
-              annotatedImage: screenshotData.image,
-              annotationData: {
-                summary: "Vision analysis and image generation disabled (cost saving mode)",
-                isGenerated: false
+          // Send the complete parsed summary
+          sendEvent("summary", result.summary);
+          sendEvent("status", "Processing feature recommendations...");
+
+          // Two-step process: Analyze screenshot with Vision, then generate annotated image with Gemini 3 Pro Image
+          const GOOGLE_API_KEY = process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY;
+          
+          if (!GOOGLE_API_KEY) {
+            console.error("Google API key not found");
+            sendEvent("error", "API key not configured");
+            controller.close();
+            return;
+          }
+
+          // Initialize vision model for analysis
+          const visionModel = new ChatGoogleGenerativeAI({
+            model: "gemini-2.0-flash-exp",
+            temperature: 0.4,
+          });
+
+          // Process each feature sequentially and stream results
+          const featuresWithImages = [];
+          
+          for (let i = 0; i < result.features.length; i++) {
+            const feature = result.features[i];
+            sendEvent("status", `Processing ${i + 1}/${result.features.length}: ${feature.title}`);
+            
+            try {
+              const screenshotData = images[feature.screenshotIndex];
+              if (!screenshotData) {
+                console.error(`Screenshot index ${feature.screenshotIndex} not found`);
+                const fallbackFeature = { ...feature, annotatedImage: null };
+                featuresWithImages.push(fallbackFeature);
+                sendEvent("feature", fallbackFeature);
+                continue;
               }
-            };
-          }
+
+              console.log(`\n=== Processing: ${feature.title} ===`);
+
+              // Check if API calls are enabled
+              if (!ENABLE_VISION_ANALYSIS && !ENABLE_IMAGE_GENERATION) {
+                console.log(`⚠️  Vision & Image Generation DISABLED - Using original screenshot`);
+                const processedFeature = {
+                  ...feature,
+                  screenshotImage: screenshotData.image,
+                  screenshotUrl: screenshotData.url,
+                  screenshotTitle: screenshotData.title,
+                  annotatedImage: screenshotData.image,
+                  annotationData: {
+                    summary: "Vision analysis and image generation disabled (cost saving mode)",
+                    isGenerated: false
+                  }
+                };
+                featuresWithImages.push(processedFeature);
+                sendEvent("feature", processedFeature);
+                continue;
+              }
 
           // STEP 1: Analyze screenshot with Gemini Vision and create detailed description
           let detailedDescription = "";
@@ -216,23 +247,26 @@ Format: Write a single detailed paragraph describing the annotated image to gene
           // STEP 2: Generate annotated image using Gemini 3 Pro Image with proper SDK
           let annotatedImageBase64 = null;
           
-          if (!ENABLE_IMAGE_GENERATION) {
-            console.log(`⚠️  Image Generation DISABLED - Using original screenshot`);
-            return {
-              ...feature,
-              screenshotImage: screenshotData.image,
-              screenshotUrl: screenshotData.url,
-              screenshotTitle: screenshotData.title,
-              annotatedImage: screenshotData.image,
-              annotationData: {
-                summary: ENABLE_VISION_ANALYSIS 
-                  ? `Vision analysis completed, but image generation disabled (cost saving mode)` 
-                  : `Vision analysis and image generation disabled (cost saving mode)`,
-                isGenerated: false,
-                analysisDescription: detailedDescription.substring(0, 200) + "..."
+              if (!ENABLE_IMAGE_GENERATION) {
+                console.log(`⚠️  Image Generation DISABLED - Using original screenshot`);
+                const processedFeature = {
+                  ...feature,
+                  screenshotImage: screenshotData.image,
+                  screenshotUrl: screenshotData.url,
+                  screenshotTitle: screenshotData.title,
+                  annotatedImage: screenshotData.image,
+                  annotationData: {
+                    summary: ENABLE_VISION_ANALYSIS 
+                      ? `Vision analysis completed, but image generation disabled (cost saving mode)` 
+                      : `Vision analysis and image generation disabled (cost saving mode)`,
+                    isGenerated: false,
+                    analysisDescription: detailedDescription.substring(0, 200) + "..."
+                  }
+                };
+                featuresWithImages.push(processedFeature);
+                sendEvent("feature", processedFeature);
+                continue;
               }
-            };
-          }
 
           console.log(`Step 2: 💰 Generating annotated image with Gemini 3 Pro Image...`);
           
@@ -304,41 +338,64 @@ Generate the complete annotated screenshot as described above.`;
             }
           }
 
-          return {
-            ...feature,
-            screenshotImage: screenshotData.image,
-            screenshotUrl: screenshotData.url,
-            screenshotTitle: screenshotData.title,
-            annotatedImage: annotatedImageBase64 || screenshotData.image,
-            annotationData: {
-              summary: annotatedImageBase64 
-                ? `Gemini 3 Pro Image generated annotated screenshot based on AI vision analysis` 
-                : `Using original screenshot (Gemini 3 Pro Image generation unavailable)`,
-              isGenerated: !!annotatedImageBase64,
-              analysisDescription: detailedDescription.substring(0, 200) + "..."
+              const processedFeature = {
+                ...feature,
+                screenshotImage: screenshotData.image,
+                screenshotUrl: screenshotData.url,
+                screenshotTitle: screenshotData.title,
+                annotatedImage: annotatedImageBase64 || screenshotData.image,
+                annotationData: {
+                  summary: annotatedImageBase64 
+                    ? `Gemini 3 Pro Image generated annotated screenshot based on AI vision analysis` 
+                    : `Using original screenshot (Gemini 3 Pro Image generation unavailable)`,
+                  isGenerated: !!annotatedImageBase64,
+                  analysisDescription: detailedDescription.substring(0, 200) + "..."
+                }
+              };
+              
+              featuresWithImages.push(processedFeature);
+              sendEvent("feature", processedFeature);
+
+            } catch (error: any) {
+              console.error(`Error processing ${feature.title}:`, error);
+              const errorFeature = { 
+                ...feature, 
+                screenshotImage: images[feature.screenshotIndex]?.image || null,
+                screenshotUrl: images[feature.screenshotIndex]?.url || null,
+                screenshotTitle: images[feature.screenshotIndex]?.title || null,
+                annotatedImage: images[feature.screenshotIndex]?.image || null,
+                annotationData: { 
+                  summary: `Error: ${error.message}`,
+                  isGenerated: false
+                }
+              };
+              featuresWithImages.push(errorFeature);
+              sendEvent("feature", errorFeature);
             }
-          };
+          }
+
+          // Send complete event
+          sendEvent("complete", {
+            summary: result.summary,
+            features: featuresWithImages
+          });
+
+          controller.close();
 
         } catch (error: any) {
-          console.error(`Error processing ${feature.title}:`, error);
-          return { 
-            ...feature, 
-            screenshotImage: images[feature.screenshotIndex]?.image || null,
-            screenshotUrl: images[feature.screenshotIndex]?.url || null,
-            screenshotTitle: images[feature.screenshotIndex]?.title || null,
-            annotatedImage: images[feature.screenshotIndex]?.image || null,
-            annotationData: { 
-              summary: `Error: ${error.message}`,
-              isGenerated: false
-            }
-          };
+          console.error("Synthesis Error:", error);
+          sendEvent("error", error.message);
+          controller.close();
         }
-      })
-    );
+      }
+    });
 
-    return NextResponse.json({
-      ...result,
-      features: featuresWithImages
+    return new NextResponse(stream, {
+      headers: {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        "Connection": "keep-alive",
+      },
     });
 
   } catch (error: any) {
