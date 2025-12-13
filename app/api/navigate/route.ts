@@ -30,10 +30,15 @@ export async function POST(req: NextRequest) {
             const sendEvent = (type: string, data: any) => {
                 if (isStreamClosed) return;
                 try {
+                    // Check if controller is still open before enqueueing
+                    if (controller.desiredSize === null) {
+                        isStreamClosed = true;
+                        return;
+                    }
                     const message = JSON.stringify({ type, data }) + "\n";
                     controller.enqueue(encoder.encode(message));
                 } catch (e) {
-                    console.error("Error sending event:", e);
+                    // Stream closed by client - this is expected, don't log as error
                     isStreamClosed = true;
                 }
             };
@@ -87,7 +92,23 @@ export async function POST(req: NextRequest) {
                     });
                     const base64Image = screenshotBuffer.toString('base64');
                     
-                    sendEvent("screenshot", base64Image);
+                    // Get page metadata
+                    const pageMetadata = await page!.evaluate(() => {
+                        return {
+                            title: document.title || '',
+                            description: document.querySelector('meta[name="description"]')?.getAttribute('content') || '',
+                            h1: document.querySelector('h1')?.textContent?.trim() || ''
+                        };
+                    });
+                    
+                    sendEvent("screenshot", { 
+                        image: base64Image, 
+                        url: targetUrl,
+                        title: pageMetadata.title,
+                        description: pageMetadata.description,
+                        h1: pageMetadata.h1,
+                        timestamp: Date.now()
+                    });
                     sendEvent("log", "Analyzing page visuals...");
 
                     // Get Links

@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
     // Initialize the Gemini model
     const chatModel = new ChatGoogleGenerativeAI({
       model: "gemini-2.5-flash",
-      maxOutputTokens: 2048,
+      maxOutputTokens: 8192,
       temperature: 0.7,
       // @ts-ignore - modelKwargs is supported in runtime but types might be outdated or strict
       modelKwargs: {
@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
         for await (const chunk of stream) {
           // Chunk content is the text token
           if (chunk.content) {
-             controller.enqueue(new TextEncoder().encode(chunk.content as string));
+            controller.enqueue(new TextEncoder().encode(chunk.content as string));
           }
         }
         controller.close();
@@ -64,9 +64,9 @@ export async function POST(req: NextRequest) {
     });
 
     return new NextResponse(readableStream, {
-        headers: {
-            "Content-Type": "text/plain; charset=utf-8",
-        }
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+      }
     })
   } catch (error: any) {
     console.error("Error in analysis:", error)
