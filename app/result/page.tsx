@@ -11,10 +11,10 @@ import { ArrowRight, RotateCcw, User, Play, Loader2 } from "lucide-react"
 import { FeedbackSummary } from "@/components/FeedbackSummary"
 import { FeatureProposals } from "@/components/FeatureProposals"
 import { PersonaProfileCard } from "@/components/PersonaProfileCard"
-
 import { useVisualAgent } from "@/lib/hooks/useVisualAgent"
 import { AgentLogs } from "@/components/AgentLogs"
 import { useCallback } from "react"
+import { GitHubConnectButton } from "@/components/GitHubConnectButton"
 
 function ResultContent() {
     const searchParams = useSearchParams()
@@ -560,11 +560,12 @@ export default function ResultPage() {
     return (
         <Suspense fallback={<div className="flex items-center justify-center min-h-screen">Loading...</div>}>
             <div className="min-h-screen bg-background flex flex-col font-sans selection:bg-primary/20 pt-20">
-                <header className="fixed top-0 left-0 right-0 border-b bg-background/95 backdrop-blur z-50 h-16 flex items-center px-8">
-                    <Link href="/" className="font-bold text-xl tracking-tighter mr-8 flex items-center gap-2">
+                <header className="fixed top-0 left-0 right-0 border-b bg-background/95 backdrop-blur z-50 h-16 flex items-center justify-between px-8">
+                    <Link href="/" className="font-bold text-xl tracking-tighter flex items-center gap-2">
                         <span className="bg-primary text-primary-foreground px-2 py-1 rounded text-sm">AI</span>
                         treeminspls
                     </Link>
+                    <GitHubConnectButton />
                 </header>
                 <ResultContent />
             </div>
