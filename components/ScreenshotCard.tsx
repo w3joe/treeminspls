@@ -1,70 +1,59 @@
 "use client";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { MonitorPlay, Terminal, Loader2, Play } from "lucide-react"
-import { useState, useRef, useEffect } from "react"
+import { MonitorPlay, Loader2, Play } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { useSearchParams } from "next/navigation"
-
-interface AnalysisLog {
-    type: "log" | "error" | "action" | "analysis" | "visit";
-    data: any;
-    timestamp: number;
-}
 
 interface ScreenshotCardProps {
-    onUrlVisited?: (url: string) => void;
+    currentImage: string | null;
+    isRunning: boolean;
+    onStart: () => void;
+    hasUrl: boolean;
 }
 
-export function ScreenshotCard({ onUrlVisited }: ScreenshotCardProps) {
-  const searchParams = useSearchParams()
-  const url = searchParams.get("url")
-  const context = searchParams.get("context")
+export function ScreenshotCard({ currentImage, isRunning, onStart, hasUrl }: ScreenshotCardProps) {
 
-  const [isRunning, setIsRunning] = useState(false)
-  const [logs, setLogs] = useState<AnalysisLog[]>([])
-  const [currentImage, setCurrentImage] = useState<string | null>(null)
-  
-  const abortControllerRef = useRef<AbortController | null>(null)
-  const scrollRef = useRef<HTMLDivElement>(null)
+    return (
+        <Card className="h-full shadow-lg border-2 flex flex-col overflow-hidden">
+            <CardHeader className="border-b bg-muted/20 pb-3">
+                <div className="flex items-center justify-between">
+                    <CardTitle className="flex items-center gap-2">
+                        <MonitorPlay className="w-5 h-5" />
+                        Visual Agent Verification
+                    </CardTitle>
 
-  // Auto-scroll logs
-  useEffect(() => {
-    if (scrollRef.current) {
-        scrollRef.current.scrollTop = scrollRef.current.scrollHeight
-    }
-  }, [logs])
+                    <div className="flex gap-2">
+                        {/* Start button removed as it's auto-start now, or handled by parent if needed manually? 
+                            Wait, the user only asked to move STOP button. 
+                            Start button is effectively "Start Auto-Pilot" which is now auto.
+                            If I remove onStop, I should probably keep onStart/manual start if user stopped it? 
+                            The auto-start logic handles the initial start. 
+                            If user stops it, they might want to restart?
+                            The previous code had "Start Auto-Pilot" button if !isRunning.
+                            Let's keep the Start button here for manual restart if needed, or remove it if we move ALL controls?
+                            The request only said "move Stop agent button".
+                            But if I move Stop to the bottom bar, it makes sense to have controls together?
+                            However, let's stick to the request: "move the 'stop agent' button".
+                            Wait, if I remove Stop button from here, where do I put the Start button?
+                            If I move Stop button to bottom bar, I should arguably move Start button too or leave it.
+                            If I leave Start button here, it's split controls.
+                            Actually, looking at the code, if !isRunning, it shows Start button.
+                            If I move Stop button, I must also handle the !isRunning state in the bottom bar OR leave Start here.
+                            Let's assume we want to move the "Stop" control. 
+                            But if I move Stop, I should probably handle the "Running" state indicator too?
+                            Actually, simpler: Just remove the button group from header if we move controls to bottom?
+                            But keeping "Browsing..." indicator is nice.
+                            Let's remove the button group `div className="flex gap-2"` entirely from here 
+                            and implement the buttons in page.tsx bottom bar.
+                        */}
+                    </div>
 
-  const stopAgent = () => {
-      if (abortControllerRef.current) {
-          abortControllerRef.current.abort();
-          abortControllerRef.current = null;
-          setIsRunning(false);
-          setLogs(prev => [...prev, { type: "log", data: "Agent stopped by user.", timestamp: Date.now() }]);
-      }
-  };
-
-  const startAgent = async () => {
-    if (!url || isRunning) return
-    setIsRunning(true)
-    setLogs(prev => [...prev, { type: "log", data: "Agent starting...", timestamp: Date.now() }])
-    
-    abortControllerRef.current = new AbortController();
-
-    try {
-        const response = await fetch("/api/navigate", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url, personaContext: context }),
-            signal: abortControllerRef.current.signal
-        })
-        
-        if (!response.ok || !response.body) throw new Error("Failed to connect to agent")
-        
-        const reader = response.body.getReader()
-        const decoder = new TextDecoder()
-        let buffer = "";
-
+                    {isRunning && (
+                        <div className="absolute right-32 flex items-center gap-2 text-primary text-sm font-medium animate-pulse">
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            Browsing...
+                        </div>
+                    )}
         while (true) {
             const { done, value } = await reader.read()
             if (done) break
@@ -155,57 +144,25 @@ export function ScreenshotCard({ onUrlVisited }: ScreenshotCardProps) {
                     <Loader2 className="w-4 h-4 animate-spin" />
                     Browsing...
                 </div>
-            )}
-        </div>
-      </CardHeader>
-      
-      <CardContent className="p-0 flex flex-col flex-1 h-[600px] overflow-hidden">
-        {/* Viewport Area */}
-        <div className="flex-1 bg-black/90 relative flex items-center justify-center p-4 border-b">
-            {currentImage ? (
-                <img 
-                    src={`data:image/jpeg;base64,${currentImage}`} 
-                    alt="Agent View" 
-                    className="max-h-full max-w-full object-contain rounded border shadow-sm"
-                />
-            ) : (
-                <div className="text-center text-muted-foreground space-y-2">
-                    <MonitorPlay className="w-12 h-12 mx-auto opacity-20" />
-                    <p className="text-sm">Agent Offline</p>
-                </div>
-            )}
-        </div>
+            </CardHeader>
 
-        {/* Log Console */}
-        <div className="h-1/3 bg-muted/30 p-4 overflow-y-auto font-mono text-xs space-y-2" ref={scrollRef}>
-             <div className="flex items-center gap-2 text-muted-foreground mb-2 sticky top-0 bg-background/5 p-1 backdrop-blur-sm">
-                <Terminal className="w-3 h-3" /> Agent Logs
-             </div>
-             {logs.length === 0 && <p className="text-muted-foreground opacity-50">Waiting for agent to start...</p>}
-             
-             {logs.map((log, i) => (
-                 <div key={i} className="flex gap-2 animate-in fade-in slide-in-from-left-1 duration-300">
-                     <span className="text-muted-foreground/50 shrink-0">
-                        {new Date(log.timestamp).toLocaleTimeString([], { hour12: false, minute:'2-digit', second:'2-digit'})}
-                     </span>
-                     <div className="break-words w-full">
-                        {log.type === 'action' && <span className="text-blue-500 font-bold">➢ ACTION: </span>}
-                        {log.type === 'error' && <span className="text-red-500 font-bold">✕ ERROR: </span>}
-                        
-                        {log.type === 'analysis' ? (
-                            <div className="bg-primary/5 p-2 rounded border border-primary/10 mt-1">
-                                <p className="font-semibold text-primary mb-1">🤖 Persona Critique:</p>
-                                <p className="mb-2 italic opacity-80">"{log.data.critique}"</p>
-                                {log.data.reasoning && <p className="text-[10px] opacity-60">Thought: {log.data.reasoning}</p>}
-                            </div>
-                        ) : (
-                            <span>{typeof log.data === 'string' ? log.data : JSON.stringify(log.data)}</span>
-                        )}
-                     </div>
-                 </div>
-             ))}
-        </div>
-      </CardContent>
-    </Card>
-  )
+            <CardContent className="p-0 flex flex-col flex-1 h-[600px] overflow-hidden">
+                {/* Viewport Area */}
+                <div className="flex-1 bg-black/90 relative flex items-start justify-center p-4 border-b overflow-y-auto">
+                    {currentImage ? (
+                        <img
+                            src={`data:image/jpeg;base64,${currentImage}`}
+                            alt="Agent View"
+                            className="w-full object-contain rounded border shadow-sm"
+                        />
+                    ) : (
+                        <div className="text-center text-muted-foreground space-y-2">
+                            <MonitorPlay className="w-12 h-12 mx-auto opacity-20" />
+                            <p className="text-sm">Agent Offline</p>
+                        </div>
+                    )}
+                </div>
+            </CardContent>
+        </Card>
+    )
 }
