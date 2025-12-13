@@ -67,10 +67,23 @@ export async function POST(req: NextRequest) {
     // Create a streaming response
     const stream = new ReadableStream({
       async start(controller) {
+        let isStreamClosed = false;
+        
         // Helper to send events (defined outside try-catch for error handling)
         const sendEvent = (type: string, data: any) => {
-          const message = JSON.stringify({ type, data }) + "\n";
-          controller.enqueue(encoder.encode(message));
+          if (isStreamClosed) return;
+          try {
+            // Check if controller is still open
+            if (controller.desiredSize === null) {
+              isStreamClosed = true;
+              return;
+            }
+            const message = JSON.stringify({ type, data }) + "\n";
+            controller.enqueue(encoder.encode(message));
+          } catch {
+            // Stream closed by client - expected behavior
+            isStreamClosed = true;
+          }
         };
 
         try {

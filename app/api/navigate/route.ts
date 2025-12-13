@@ -30,10 +30,15 @@ export async function POST(req: NextRequest) {
             const sendEvent = (type: string, data: any) => {
                 if (isStreamClosed) return;
                 try {
+                    // Check if controller is still open before enqueueing
+                    if (controller.desiredSize === null) {
+                        isStreamClosed = true;
+                        return;
+                    }
                     const message = JSON.stringify({ type, data }) + "\n";
                     controller.enqueue(encoder.encode(message));
                 } catch (e) {
-                    console.error("Error sending event:", e);
+                    // Stream closed by client - this is expected, don't log as error
                     isStreamClosed = true;
                 }
             };
