@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@google/generative-ai": "^0.24.1",
     "@langchain/community": "^1.0.7",
     "@langchain/core": "^1.1.4",
     "@langchain/google-genai": "^2.1.0",

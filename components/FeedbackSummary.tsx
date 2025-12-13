@@ -8,9 +8,30 @@ import { CheckCircle2, XCircle, BrainCircuit } from "lucide-react"
 
 interface FeedbackSummaryProps {
     data: any;
+    streamingText?: string;
 }
 
-export function FeedbackSummary({ data }: FeedbackSummaryProps) {
+export function FeedbackSummary({ data, streamingText }: FeedbackSummaryProps) {
+  // Show streaming text while analysis is being generated
+  if (!data && streamingText) {
+    return (
+      <Card className="h-full shadow-lg border-2 flex flex-col overflow-hidden">
+        <CardHeader className="bg-gradient-to-r from-blue-50 to-indigo-50 border-b pb-6">
+          <CardTitle className="flex items-center gap-2 text-2xl">
+            <BrainCircuit className="w-6 h-6 text-indigo-600 animate-pulse" />
+            Generating UX Analysis...
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-6 overflow-y-auto">
+          <div className="font-mono text-sm text-muted-foreground whitespace-pre-wrap">
+            {streamingText}
+            <span className="inline-block w-2 h-4 bg-indigo-600 animate-pulse ml-1"></span>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+  
   if (!data) return <div className="animate-pulse h-full bg-muted/20 rounded-lg flex items-center justify-center text-muted-foreground p-8">Generating Analysis...</div>;
   
   if (data.error) {

@@ -18,9 +18,13 @@ function ResultContent() {
   
   const [result, setResult] = useState("")
   const [isComplete, setIsComplete] = useState(false)
-  const [step, setStep] = useState(1) // 1: Profile+Sitemap, 2: Sitemap+Screenshot, 3: Feedback+Specs
+  const [step, setStep] = useState(1) // 1: Profile+Sitemap, 2: Sitemap+Agent, 3: Final Report
   const [visitedPaths, setVisitedPaths] = useState<string[]>([])
   const [synthesisData, setSynthesisData] = useState<any>(null)
+  const [screenshots, setScreenshots] = useState<string[]>([])
+  const [streamingText, setStreamingText] = useState("")
+  const [isGeneratingFeatures, setIsGeneratingFeatures] = useState(false)
+  const [expectedFeatureCount, setExpectedFeatureCount] = useState(3)
   const hasStarted = useRef(false)
 
   const handleUrlVisited = (visitedUrl: string) => {
@@ -57,26 +61,89 @@ function ResultContent() {
       }
   }
 
-  // Synthesis Effect
+  // Synthesis Effect - trigger when moving to step 3 (final report) with streaming
   useEffect(() => {
     if (step === 3 && !synthesisData) {
         const fetchSynthesis = async () => {
             try {
-                const stored = localStorage.getItem("treeminspls_critiques")
-                const critiques = stored ? JSON.parse(stored) : []
+                const storedCritiques = localStorage.getItem("treeminspls_critiques")
+                const critiques = storedCritiques ? JSON.parse(storedCritiques) : []
+
+                const storedScreenshots = localStorage.getItem("treeminspls_screenshots")
+                const images = storedScreenshots ? JSON.parse(storedScreenshots) : []
                 
-                // Only clean critiques if we have them, otherwise send empty array (API handles error)
-                
+                // Keep images in state so we can display them
+                setScreenshots(images);
+
                 const res = await fetch("/api/synthesize", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ critiques, persona: result }) 
+                    body: JSON.stringify({ critiques, persona: result, images }) 
                 })
                 
-                if (res.ok) {
-                    const data = await res.json()
-                    setSynthesisData(data)
+                if (!res.ok || !res.body) {
+                    console.error("Synthesis failed");
+                    return;
                 }
+
+                // Handle streaming response
+                const reader = res.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = "";
+                let tempSummary: any = null;
+                let tempFeatures: any[] = [];
+                setIsGeneratingFeatures(true);
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    buffer += decoder.decode(value, { stream: true });
+                    const lines = buffer.split("\n");
+                    buffer = lines.pop() || "";
+
+                    for (const line of lines) {
+                        if (!line.trim()) continue;
+                        
+                        try {
+                            const event = JSON.parse(line);
+                            
+                            if (event.type === "chunk") {
+                                // Stream raw text chunks
+                                setStreamingText(prev => prev + event.data);
+                            } else if (event.type === "summary") {
+                                tempSummary = event.data;
+                                setStreamingText(""); // Clear streaming text
+                                // Update state immediately with summary
+                                setSynthesisData({ summary: tempSummary, features: tempFeatures });
+                            } else if (event.type === "feature") {
+                                tempFeatures.push(event.data);
+                                // Update state with new feature
+                                setSynthesisData({ summary: tempSummary, features: [...tempFeatures] });
+                                // Check if all features are loaded
+                                if (tempFeatures.length >= expectedFeatureCount) {
+                                    setIsGeneratingFeatures(false);
+                                }
+                            } else if (event.type === "complete") {
+                                // Final complete event
+                                setSynthesisData(event.data);
+                                setIsGeneratingFeatures(false);
+                                // Clear storage after successful synthesis
+                                localStorage.removeItem("treeminspls_critiques");
+                                localStorage.removeItem("treeminspls_screenshots");
+                            } else if (event.type === "status") {
+                                console.log("Status:", event.data);
+                            } else if (event.type === "error") {
+                                console.error("Synthesis error:", event.data);
+                                setIsGeneratingFeatures(false);
+                            }
+                        } catch (e) {
+                            console.error("Parse error:", e);
+                        }
+                    }
+                }
+                
+                setIsGeneratingFeatures(false);
             } catch (e) { console.error("Synthesis failed", e) }
         }
         fetchSynthesis()
@@ -160,30 +227,55 @@ function ResultContent() {
              <SitemapVisualizer url={url || ""} visitedPaths={visitedPaths} />
         </div>
 
-        {/* Pane 3: Screenshot (Step 2: Right, Step 3: Hidden) */}
+        {/* Pane 3: Visual Agent (Step 2: Right only) */}
         <div 
-            className={`transition-all duration-700 ease-in-out absolute top-0 right-0 h-full ${
-                step === 2 ? "w-1/2 opacity-100 z-10 pl-0" : 
-                step === 3 ? "w-0 opacity-0 translate-x-full z-0 pointer-events-none" :
+            className={`transition-all duration-700 ease-in-out absolute top-0 h-full ${
+                step === 2 ? "w-1/2 right-0 opacity-100 z-10 pl-6" : 
                 "w-0 opacity-0 translate-x-full z-0 pointer-events-none"
             }`}
         >
-             <div className="space-y-6 h-full pl-6">
+             <div className="space-y-6 h-full">
                 <ScreenshotCard onUrlVisited={handleUrlVisited} />
             </div>
         </div>
 
-        {/* Pane 4: Synthesis Results (Step 3 Only: Full Width split in 2) */}
+        {/* Pane 4: Final Report (Step 3: Full Width split in 2) */}
         <div 
              className={`transition-all duration-700 ease-in-out absolute top-0 left-0 w-full h-full flex gap-6 ${
                 step === 3 ? "opacity-100 translate-x-0 z-20" : "opacity-0 translate-x-full z-0 pointer-events-none"
             }`}
         >
+            {/* Simple Loading Overlay - Shows before any data arrives */}
+            {step === 3 && !synthesisData && !streamingText && (
+                <div className="absolute inset-0 z-50 bg-background flex items-center justify-center">
+                    <div className="text-center space-y-6">
+                        {/* Simple spinner */}
+                        <div className="w-16 h-16 mx-auto border-4 border-muted border-t-indigo-600 rounded-full animate-spin"></div>
+                        
+                        {/* Text */}
+                        <div className="space-y-2">
+                            <h2 className="text-2xl font-bold text-foreground">
+                                Generating Analysis
+                            </h2>
+                            <p className="text-muted-foreground">
+                                Please wait...
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            )}
+            
             <div className="w-1/2 h-full">
-                <FeedbackSummary data={synthesisData} />
+                <FeedbackSummary data={synthesisData} streamingText={streamingText} />
             </div>
-            <div className="w-1/2 h-full">
-                <FeatureProposals data={synthesisData} />
+            <div className="w-1/2 h-full relative">
+                {isGeneratingFeatures && synthesisData?.features && (
+                    <div className="absolute top-4 right-4 z-10 bg-indigo-600 text-white px-4 py-2 rounded-full text-xs font-bold shadow-lg flex items-center gap-2 animate-pulse">
+                        <div className="animate-spin rounded-full h-3 w-3 border-2 border-white border-t-transparent"></div>
+                        Generating {synthesisData.features.length}/{expectedFeatureCount} features...
+                    </div>
+                )}
+                <FeatureProposals data={synthesisData} images={screenshots} />
             </div>
         </div>
 
